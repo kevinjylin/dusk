@@ -17,6 +17,8 @@ final class Display {
     private(set) var volume: Double?
     private(set) var dim = 0.0 { didSet { if (dim > 0) != (oldValue > 0) { Self.dimmingChanged() } } }
     static var dimmingChanged: () -> Void = {}
+    /// Called on the main thread whenever a built-in backlight changes, whoever changed it.
+    static var backlightChanged: (CGDirectDisplayID) -> Void = { _ in }
     private(set) var isBlackedOut = false
 
     private var ddcBrightness = 0.5
@@ -34,15 +36,30 @@ final class Display {
             d.read(.contrast) { [weak self] in self?.contrast = $0 }
             d.read(.volume) { [weak self] in self?.volume = $0 }
         }
+        if case .native = backlight {   // the observer is only a tag that says which screen it was; the call arrives on another thread
+            _ = DisplayServicesRegisterForBrightnessChangeNotifications(id, UnsafeMutableRawPointer(bitPattern: UInt(id))) { _, tag, _, _, _ in
+                let id = CGDirectDisplayID(UInt(bitPattern: tag))
+                DispatchQueue.main.async { Display.backlightChanged(id) }
+            }
+        }
     }
+
+    deinit { if case .native = backlight { _ = DisplayServicesUnregisterForBrightnessChangeNotifications(id, UnsafeMutableRawPointer(bitPattern: UInt(id))) } }
 
     var screen: NSScreen? { NSScreen.screens.first { $0.displayID == id } }
     var hasDDC: Bool { if case .ddc = backlight { true } else { false } }
     var maxLevel: Double { if case .none = backlight { 0 } else { 1 } }
 
+    /// A MacBook's own brightness value, 0 to 1. nil for other screens.
+    private var raw: Double? {
+        var v: Float = 0
+        guard case .native = backlight, DisplayServicesGetBrightness(id, &v) == 0 else { return nil }
+        return Double(v)
+    }
+
     private var hardware: Double {
         switch backlight {
-        case .native: var v: Float = 0; return DisplayServicesGetBrightness(id, &v) == 0 ? max(0, (Double(v) - Self.lowestLit) / (1 - Self.lowestLit)) : 0
+        case .native: return raw.map { max(0, ($0 - Self.lowestLit) / (1 - Self.lowestLit)) } ?? 0
         case .ddc: return ddcBrightness
         case .none: return 0
         }
@@ -64,13 +81,24 @@ final class Display {
     private func apply(_ value: Double) {
         let v = min(maxLevel, max(-1, value))
         if v <= -1, case .native = backlight { _ = DisplayServicesSetBrightness(id, 0) }   // pointer and all, at once
-        else if dim == 0 || dim >= 1 || v >= 0 { setHardware(max(0, v)) }
+        else if dim == 0 || dim >= 1 || v >= 0 || raw.map({ abs($0 - Self.lowestLit) > 0.005 }) == true { setHardware(max(0, v)) }
         dim = max(0, -v)
         applyDim()
     }
 
+    /// Below zero the backlight belongs at its minimum, but macOS raises it on its own: auto-brightness does so in the
+    /// seconds after the lid opens. Left alone, the screen is bright while Dusk still says it is dimmed.
+    func holdBacklight() {
+        let held: Double
+        if isBlackedOut || dim >= 1 { held = 0 } else if dim > 0 { held = Self.lowestLit } else { return }
+        guard let raw, raw > held + 0.005 else { return }
+        if !isBlackedOut, NSEvent.pressedMouseButtons & 1 == 1 {   // someone is dragging a macOS slider: follow it
+            stopGlide(); dim = 0; applyDim()
+        } else { _ = DisplayServicesSetBrightness(id, Float(held)) }
+    }
+
     /// Nobody should open their Mac to a black screen and think it is broken.
-    func wake() { if dim >= 1 { level = Self.darkestLit } else { endBlackOut() } }
+    func wake() { if dim >= 1 { level = Self.darkestLit } else { endBlackOut() }; holdBacklight() }
 
     // MARK: Keyboard steps
 

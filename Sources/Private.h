@@ -11,6 +11,8 @@ CFDictionaryRef _Nullable CoreDisplay_DisplayCreateInfoDictionary(CGDirectDispla
 int DisplayServicesGetBrightness(CGDirectDisplayID d, float *_Nonnull out);
 int DisplayServicesSetBrightness(CGDirectDisplayID d, float value);
 bool DisplayServicesCanChangeBrightness(CGDirectDisplayID d);
+int DisplayServicesRegisterForBrightnessChangeNotifications(CGDirectDisplayID d, void *_Nullable observer, CFNotificationCallback _Nonnull changed);
+int DisplayServicesUnregisterForBrightnessChangeNotifications(CGDirectDisplayID d, void *_Nullable observer);
 
 @interface CBBlueLightClient : NSObject
 - (BOOL)setEnabled:(BOOL)on;

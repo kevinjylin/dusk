@@ -51,6 +51,16 @@ func runChecks() -> Int32 {
         check("steps below zero", abs(d.dim - 1.0 / 16) < 0.001, percent(d.level))
         d.step(1); settle(); check("steps back to zero, still lit", d.dim == 0 && d.level < 0.001 && raw() > 0.05, percent(d.level))
 
+        // What auto-brightness does after the lid opens: raises the backlight without asking.
+        Display.backlightChanged = { if $0 == d.id { d.holdBacklight() } }
+        func outside(_ v: Float) { _ = DisplayServicesSetBrightness(d.id, v); settle() }
+        d.level = -0.25; settle(); outside(0.2); check("sub-zero survives auto-brightness", abs(raw() - 0.0625) < 0.005 && d.level == -0.25, "\(raw())")
+        d.level = -1; settle(); outside(0.2); check("off survives auto-brightness", raw() == 0, "\(raw())")
+        d.level = -0.25; settle(); d.toggleBlackOut(); outside(0.2); check("BlackOut survives auto-brightness", raw() == 0 && d.isBlackedOut, "\(raw())"); d.toggleBlackOut()
+        Display.backlightChanged = { _ in }
+        d.level = -0.25; settle(); outside(0.2); d.step(1); settle(); check("a key press also corrects it", abs(raw() - 0.0625) < 0.005 && abs(d.dim - 3.0 / 16) < 0.001, "\(raw())")
+        d.level = 0; settle(); outside(0.2); check("above zero, macOS is left alone", abs(raw() - 0.2) < 0.005, "\(raw())")
+
         if Warmth.fluxApp == nil {
             let before = Display.gamma(d.id)?.b.last ?? 0
             Display.setTint(.kelvin(1900), on: [d]); settle(0.1)

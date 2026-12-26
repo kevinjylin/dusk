@@ -208,6 +208,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func applicationDidFinishLaunching(_ note: Notification) {
         updateIcon()
         Display.dimmingChanged = { [weak self] in self?.updateIcon() }
+        Display.backlightChanged = { [weak self] id in self?.displays.first { $0.id == id }?.holdBacklight() }
         let menu = NSMenu()
         menu.delegate = self
         status.menu = menu
