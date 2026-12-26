@@ -1,0 +1,23 @@
+// System interfaces that ship with macOS but have no public header.
+#import <Foundation/Foundation.h>
+#import <CoreGraphics/CoreGraphics.h>
+#import <IOKit/IOKitLib.h>
+
+CFTypeRef _Nullable IOAVServiceCreateWithService(CFAllocatorRef _Nullable a, io_service_t s) CF_RETURNS_RETAINED;
+IOReturn IOAVServiceReadI2C(CFTypeRef _Nonnull s, uint32_t chip, uint32_t offset, void *_Nonnull out, uint32_t size);
+IOReturn IOAVServiceWriteI2C(CFTypeRef _Nonnull s, uint32_t chip, uint32_t addr, void *_Nonnull in, uint32_t size);
+CFDictionaryRef _Nullable CoreDisplay_DisplayCreateInfoDictionary(CGDirectDisplayID d) CF_RETURNS_RETAINED;
+
+int DisplayServicesGetBrightness(CGDirectDisplayID d, float *_Nonnull out);
+int DisplayServicesSetBrightness(CGDirectDisplayID d, float value);
+bool DisplayServicesCanChangeBrightness(CGDirectDisplayID d);
+
+@interface CBBlueLightClient : NSObject
+- (BOOL)setEnabled:(BOOL)on;
+- (BOOL)getBlueLightStatus:(void *_Nonnull)status;
+@end
+@interface CBTrueToneClient : NSObject
+- (BOOL)supported;
+- (BOOL)enabled;
+- (BOOL)setEnabled:(BOOL)on;
+@end
