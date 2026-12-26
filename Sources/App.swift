@@ -169,7 +169,7 @@ final class HUD {
     /// The glass. There is only ever one, and its contents change, as in macOS.
     private final class Pill: NSView {
         private let holder: NSView
-        private var face: Face?, spring = Smooth(), full: [String: Double] = [:], drop: DispatchWorkItem?
+        private var face: Face?, spring = Smooth(), full: [String: Double] = [:]
 
         override init(frame: NSRect) {
             holder = NSView(frame: NSRect(origin: .zero, size: frame.size))
@@ -238,7 +238,7 @@ final class HUD {
 
         /// Appears or leaves. Everything follows one spring, as in macOS.
         func show(_ visible: Bool, then done: (() -> Void)? = nil) {
-            if visible, spring.to == 1, drop == nil { return }   // already there or on its way
+            if visible, spring.to == 1 { return }   // already there or on its way
             spring.aim(visible ? 1 : 0, over: 0.5)
             func play(_ layer: CALayer?, _ key: String, _ value: (Double) -> Any) { HUD.play(spring, on: layer, key, value) }
             if let glass = glassLayer {
@@ -259,11 +259,18 @@ final class HUD {
                 let z = 0.9 + 0.1 * $0
                 return NSValue(caTransform3D: CATransform3DMakeAffineTransform(CGAffineTransform(translationX: hook.x, y: hook.y).scaledBy(x: z, y: z).translatedBy(x: -hook.x, y: -hook.y)))
             }
-            drop?.cancel(); drop = nil
-            guard let done else { return }
-            let work = DispatchWorkItem(block: done)
-            drop = work
-            DispatchQueue.main.asyncAfter(deadline: .now() + spring.length, execute: work)
+            // Keep the glass visible for one response, then cut it off on that frame.
+            // Closing the panel on the main thread can take a few more frames.
+            layer?.isHidden = !visible
+            guard let done else { layer?.removeAnimation(forKey: "dismiss"); return }
+            let hold = CABasicAnimation(keyPath: "hidden")
+            hold.fromValue = false; hold.toValue = false; hold.duration = spring.time
+            CATransaction.begin()
+            CATransaction.setCompletionBlock { [weak self] in
+                if self?.spring.to == 0 { done() }   // a new press may have reversed the spring
+            }
+            layer?.add(hold, forKey: "dismiss")
+            CATransaction.commit()
         }
     }
     /// Glass only gets its bright edge in an active window, which a pop-up never is, so this one says it is.
@@ -317,7 +324,7 @@ final class HUD {
     // Window and pill sit exactly where macOS puts its own.
     private static let size = NSSize(width: 367, height: 154), pill = NSRect(x: 30, y: 78, width: 307, height: 66)
     private static let systemGlass = 9   // the glass style macOS uses for this pop-up
-    private var panel: NSPanel?, pill: Pill?, hide: DispatchWorkItem?
+    private var panel: NSPanel?, pill: Pill?, hide: Timer?
 
     func show(_ text: String, symbol: String, on screen: NSScreen?) {
         present("text " + text, symbol, nil, text: text, on: screen)
@@ -345,6 +352,7 @@ final class HUD {
 
     private func present(_ kind: String, _ symbol: String, _ segments: Double?, text: String = "", on screen: NSScreen?) {
         guard let screen else { return }
+        let start = DispatchTime.now() + 0.067
         let p = panel ?? makePanel()
         if panel == nil {
             let x = controlCenter.midX(on: screen).map { min(($0 - Self.size.width / 2).rounded(), screen.frame.maxX - Self.size.width) }
@@ -354,26 +362,38 @@ final class HUD {
         p.orderFrontRegardless()
         if let pill {
             pill.set(kind: kind, symbol: symbol, segments: segments, text: text)
-            pill.whenBuilt { [weak pill] in pill?.show(true) }
+            if hide != nil { reveal(pill) }   // otherwise still waiting for the first frame
         } else {
             let new = Pill(frame: Self.pill)
             pill = new
             new.set(kind: kind, symbol: symbol, segments: segments, text: text)
+            new.layer?.opacity = 0
             p.contentView?.addSubview(new)
-            new.whenBuilt { [weak new] in new?.show(true) }
+            // Match the first frame of a new system banner. Further presses update it immediately.
+            DispatchQueue.main.asyncAfter(deadline: start) { [weak self] in
+                new.whenBuilt { self?.reveal(new) }
+            }
         }
-        hide?.cancel()
-        let work = DispatchWorkItem { [weak self] in
-            self?.pill?.show(false) { [weak self] in self?.panel?.close(); self?.panel = nil; self?.pill = nil }
+    }
+
+    private func reveal(_ pill: Pill) {
+        pill.show(true)
+        hide?.invalidate()
+        let timer = Timer(timeInterval: 1, repeats: false) { [weak self] _ in
+            self?.pill?.show(false) { [weak self] in
+                self?.panel?.close()
+                self?.panel = nil; self?.pill = nil; self?.hide = nil
+            }
         }
-        hide = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.96, execute: work)
+        RunLoop.main.add(timer, forMode: .common)
+        hide = timer
     }
 
     private func makePanel() -> NSPanel {
         let frame = NSRect(origin: .zero, size: Self.size)
         let p = Panel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         p.isReleasedWhenClosed = false
+        p.animationBehavior = .none   // the pill handles both directions, including the last frame
         p.isOpaque = false; p.backgroundColor = .clear; p.ignoresMouseEvents = true; p.hasShadow = false
         p.level = NSWindow.Level(2005)   // the level macOS uses for its own
         p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
