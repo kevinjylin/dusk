@@ -11,7 +11,7 @@ Dusk is an independent project. It is not affiliated with Lunar or f.lux and con
 ## What it does
 
 - **Sub-zero dimming.** Keep pressing the brightness key past the minimum and the picture keeps getting darker. The last step switches the backlight off, and one press brings it back.
-- **The same pop-up as macOS**, until you go below zero, when the sun becomes a moon.
+- **The same pop-up as macOS**, with the same glass and motion, until you go below zero, when the sun becomes a moon.
 - **Warmth.** Follows sunrise and sunset, then gets warmer before bed.
 - **BlackOut and FaceLight.** Turn the screen off without sleeping, or use it as a light.
 - **Night Shift and True Tone** switches.
@@ -32,6 +32,8 @@ open /Applications/Dusk.app
 ```
 
 Then choose **Options → Dusk Handles Brightness Keys** in the menu and allow Dusk under Accessibility. Without that, use the slider or the shortcuts.
+
+macOS uses one pop-up for both brightness and volume, so Dusk also handles the volume keys for the Mac's own speakers. Headphones and other outputs stay with macOS. To leave volume alone, turn off **Options → Show Volume in the Same Pop-Up**.
 
 Dusk and f.lux cannot both control colour, so Dusk's warmth waits while f.lux is open.
 

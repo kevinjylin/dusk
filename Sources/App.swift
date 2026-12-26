@@ -6,6 +6,7 @@ enum Settings {
     private static let d = UserDefaults.standard
     static var shortcutsOff: Bool { get { d.bool(forKey: "shortcutsOff") } set { d.set(newValue, forKey: "shortcutsOff") } }
     static var keysBelowZero: Bool { get { d.bool(forKey: "keysBelowZero") } set { d.set(newValue, forKey: "keysBelowZero") } }
+    static var volumeOff: Bool { get { d.bool(forKey: "volumeOff") } set { d.set(newValue, forKey: "volumeOff") } }
 }
 
 enum Tint {
@@ -59,17 +60,210 @@ final class SliderRow: NSView {
 final class HUD {
     /// macOS's bar: 16 segments, one per key press. White in Light Mode too, like everything on this glass.
     private final class Bar: NSView {
-        var lit = 0.0
-        override func draw(_ dirty: NSRect) {
-            let ink = NSColor.white, pitch = bounds.width / 16
-            NSBezierPath(roundedRect: bounds, xRadius: 2, yRadius: 2).addClip()
+        private let track = CALayer(), fill = CALayer()
+
+        override init(frame: NSRect) {
+            super.init(frame: frame)
+            wantsLayer = true
+            let path = CGMutablePath(), pitch = bounds.width / 16
             for i in 0..<16 {
-                var r = NSRect(x: Double(i) * pitch, y: 0, width: pitch, height: bounds.height)
-                if i > 0 { r.origin.x += 1; r.size.width -= 1 }   // each gap opens a segment, as in macOS
-                ink.withAlphaComponent(0.25).setFill(); r.fill()
-                r.size.width = min(r.width, max(0, lit * pitch - r.minX))
-                ink.setFill(); r.fill()
+                let gap = i > 0 ? 1.0 : 0   // each gap opens a segment, as in macOS
+                path.addRect(CGRect(x: Double(i) * pitch + gap, y: 0, width: pitch - gap, height: bounds.height))
             }
+            let mask = CAShapeLayer(), group = CALayer()
+            mask.path = path
+            group.frame = bounds; group.cornerRadius = 2; group.masksToBounds = true
+            track.frame = bounds; track.backgroundColor = CGColor(gray: 1, alpha: 0.25); track.mask = mask
+            let fillMask = CAShapeLayer()
+            fillMask.path = path
+            let lit = CALayer()
+            lit.frame = bounds; lit.mask = fillMask
+            fill.anchorPoint = .zero; fill.backgroundColor = .white
+            fill.bounds = CGRect(x: 0, y: 0, width: 0, height: bounds.height)
+            lit.addSublayer(fill)
+            [track, lit].forEach(group.addSublayer)
+            layer?.addSublayer(group)
+        }
+        required init?(coder: NSCoder) { nil }
+
+        /// Slides to a new length the way macOS does: SwiftUI's interactive spring.
+        func set(_ segments: Double, animated: Bool) {
+            let width = min(16, max(0, segments)) * bounds.width / 16, from = (fill.presentation() ?? fill).bounds.width
+            CATransaction.begin(); CATransaction.setDisableActions(true)
+            fill.bounds.size.width = width
+            CATransaction.commit()
+            guard animated, abs(from - width) > 0.01 else { return fill.removeAllAnimations() }
+            let a = CASpringAnimation(keyPath: "bounds.size.width"), pace = 2 * Double.pi / 0.15
+            a.mass = 1; a.stiffness = pace * pace; a.damping = 2 * 0.86 * pace
+            a.fromValue = from; a.toValue = width
+            a.duration = a.settlingDuration
+            fill.add(a, forKey: "length")
+        }
+    }
+
+    /// A spring with no overshoot, SwiftUI's `smooth`. Knows its own position and speed, so it can be turned around mid-way.
+    private struct Smooth {
+        var from = 0.0, to = 0.0, speed = 0.0, time = 0.5, start = 0.0
+        func at(_ now: Double) -> (value: Double, speed: Double) {
+            let t = max(0, now - start), w = 2 * Double.pi / time, x = from - to, k = speed + w * x, e = exp(-w * t)
+            return (to + (x + k * t) * e, (speed - w * k * t) * e)
+        }
+        mutating func aim(_ target: Double, over seconds: Double) {
+            let now = CACurrentMediaTime(), here = at(now)
+            self = Smooth(from: here.value, to: target, speed: here.speed, time: seconds, start: now)
+        }
+        var length: Double { time * 1.8 }
+    }
+
+    /// Plays a spring's path on a layer. Everything in the pop-up moves this way.
+    private static func play(_ spring: Smooth, on layer: CALayer?, _ key: String, _ value: (Double) -> Any) {
+        let length = spring.length, frames = Int(length * 60) + 1, a = CAKeyframeAnimation(keyPath: key)
+        a.values = (0...frames).map { value(min(1, max(0, spring.at(spring.start + Double($0) / Double(frames) * length).value))) }
+        a.duration = length
+        a.fillMode = .both; a.isRemovedOnCompletion = spring.to == 1
+        layer?.add(a, forKey: key)
+    }
+
+    /// A symbol with its bar, or with a line of text.
+    private final class Face: NSView {
+        let kind: String
+        private let icon = NSImageView(), bar = Bar(frame: NSRect(x: 62, y: 31, width: 214, height: 4)), label = NSTextField(labelWithString: "")
+        private var symbol = "", fade = Smooth()
+
+        init(kind: String, frame: NSRect) {
+            self.kind = kind
+            super.init(frame: frame)
+            wantsLayer = true
+            icon.contentTintColor = .white; icon.imageScaling = .scaleNone
+            label.frame = NSRect(x: 62, y: 23, width: 214, height: 20)
+            label.font = .systemFont(ofSize: 15, weight: .medium); label.textColor = .white
+            [icon, bar, label].forEach(addSubview)
+        }
+        required init?(coder: NSCoder) { nil }
+
+        /// macOS keeps the speaker itself still while its waves come and go, so these are not centred like the rest.
+        private static let nudge = ["speaker.slash.fill": NSPoint(x: -6.75, y: -1.5), "speaker.wave.1.fill": NSPoint(x: -5.25, y: -0.5), "speaker.wave.2.fill": NSPoint(x: -1.75, y: -0.5), "speaker.wave.3.fill": NSPoint(x: 1.25, y: -0.5)]
+
+        func set(symbol name: String, segments: Double?, text: String, animated: Bool) {
+            if name != symbol, let image = NSImage(systemSymbolName: name, accessibilityDescription: nil)?
+                // The moon is solid while the sun is mostly dots, so it needs to be smaller to look the same size.
+                .withSymbolConfiguration(.init(pointSize: name == "moon.fill" ? 20.5 : 25.5, weight: .medium)) {
+                if animated { icon.setSymbolImage(image, contentTransition: .replace) } else { icon.image = image }
+                let by = Self.nudge[name] ?? .zero
+                icon.frame = NSRect(x: -4 + by.x, y: 17.5 + by.y, width: 80, height: 32)
+                symbol = name
+            }
+            if let segments { bar.set(segments, animated: animated) }
+            bar.isHidden = segments == nil; label.isHidden = segments != nil
+            label.stringValue = text
+        }
+
+        func fade(in showing: Bool) {
+            fade = showing ? Smooth() : Smooth(from: 1, to: 1)
+            fade.aim(showing ? 1 : 0, over: 0.15)
+            HUD.play(fade, on: layer, "opacity") { $0 }
+            if !showing { DispatchQueue.main.asyncAfter(deadline: .now() + fade.length) { [weak self] in self?.removeFromSuperview() } }
+        }
+    }
+
+    /// The glass. There is only ever one, and its contents change, as in macOS.
+    private final class Pill: NSView {
+        private let holder: NSView
+        private var face: Face?, spring = Smooth(), full: [String: Double] = [:], drop: DispatchWorkItem?
+
+        override init(frame: NSRect) {
+            holder = NSView(frame: NSRect(origin: .zero, size: frame.size))
+            super.init(frame: frame)
+            wantsLayer = true
+            holder.wantsLayer = true
+            if #available(macOS 26, *) {
+                let glass = NSGlassEffectView(frame: bounds)
+                glass.cornerRadius = frame.height / 2
+                if glass.responds(to: NSSelectorFromString("set_variant:")) { glass.setValue(HUD.systemGlass, forKey: "_variant") }
+                glass.contentView = holder
+                addSubview(glass)
+            } else {
+                let blur = NSVisualEffectView(frame: bounds)
+                blur.appearance = NSAppearance(named: .darkAqua)
+                blur.material = .hudWindow; blur.state = .active; blur.wantsLayer = true; blur.layer?.cornerRadius = frame.height / 2
+                blur.addSubview(holder)
+                addSubview(blur)
+            }
+        }
+        required init?(coder: NSCoder) { nil }
+
+        func set(kind: String, symbol: String, segments: Double?, text: String) {
+            if let face, face.kind == kind { return face.set(symbol: symbol, segments: segments, text: text, animated: true) }
+            let new = Face(kind: kind, frame: holder.bounds)
+            new.set(symbol: symbol, segments: segments, text: text, animated: false)
+            holder.addSubview(new)
+            if let old = face {
+                // The outgoing bar and symbol set off towards the new value while they fade.
+                if let segments, kind != "moon", old.kind == "sun" || old.kind == "volume" { old.set(symbol: HUD.symbol(old.kind, segments), segments: segments, text: "", animated: true) }
+                old.fade(in: false); new.fade(in: true)
+            }
+            face = new
+        }
+
+        private func find(in l: CALayer?, where test: (CALayer) -> Bool) -> CALayer? {
+            guard let l else { return nil }
+            if test(l) { return l }
+            for s in l.sublayers ?? [] { if let hit = find(in: s, where: test) { return hit } }
+            return nil
+        }
+        private var glassLayer: CALayer? { find(in: layer) { ($0.filters as? [NSObject])?.contains { $0.value(forKey: "name") as? String == "glassBackground" } == true } }
+        /// The bright line around the edge.
+        private var rimLayer: CALayer? { find(in: layer) { $0.name == "@2" && String(describing: type(of: $0)) == "CASDFLayer" } }
+
+        /// The system builds the glass a moment after its view appears. Until then there is nothing to animate, so nothing is shown.
+        func whenBuilt(tries: Int = 12, _ go: @escaping () -> Void) {
+            layoutSubtreeIfNeeded(); displayIfNeeded()
+            guard #available(macOS 26, *), glassLayer == nil, tries > 0 else { layer?.opacity = 1; return go() }
+            layer?.opacity = 0
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.004) { [weak self] in self?.whenBuilt(tries: tries - 1, go) }
+        }
+
+        /// How macOS "materializes" glass: the lens opens and the blur and shade build up, rather than a finished picture fading in.
+        private static let lens: [(key: String, flat: Double, curve: (Double) -> Double)] = {
+            let even: (Double) -> Double = { $0 }
+            let eager: (Double) -> Double = { $0 * (1.2 - 0.2 * $0) }
+            return [("inputBlurRadius", 0, { $0 * (1.15 - 0.15 * $0) }), ("inputInnerRefractionAmount", 0, eager), ("inputInnerRefractionHeight", 0, even),
+                    ("inputShadowAmount", 0, eager), ("inputShadowHeight", 0, eager), ("inputRefractionDistance0", 0, even),
+                    ("inputBlurOpacity0", 0, even), ("inputBlurOpacity1", 0, { $0 * (0.2 + 0.8 * $0) }), ("inputBlurOpacity2", 0, { $0 * (0.2 + 0.8 * $0) }), ("inputBlurOpacity3", 0, { $0 * (0.4 + 0.6 * $0) }),
+                    ("inputFaceOpacity", 0, even), ("inputFaceColorMatrixBlack", 0, even), ("inputFaceColorMatrixWhite", 1, even),
+                    ("inputKeyFillHighlightHeight", 0, even), ("inputKeyFillHighlightEffectOffset", 0, even),
+                    ("inputBleedColorMatrixBlack", 0, even), ("inputBleedColorMatrixSaturation", 1, even), ("inputBleedDistance0", 0, even),
+                    ("inputSDRGradientDistance0", 0, even), ("inputSDRGradientDistance1", 0, even), ("inputShadowColorMatrixSaturation", 1, even)]
+        }()
+
+        /// Appears or leaves. Everything follows one spring, as in macOS.
+        func show(_ visible: Bool, then done: (() -> Void)? = nil) {
+            if visible, spring.to == 1, drop == nil { return }   // already there or on its way
+            spring.aim(visible ? 1 : 0, over: 0.5)
+            func play(_ layer: CALayer?, _ key: String, _ value: (Double) -> Any) { HUD.play(spring, on: layer, key, value) }
+            if let glass = glassLayer {
+                play(holder.layer, "opacity") { $0 }
+                for part in Self.lens {
+                    let at = "filters.glassBackground.\(part.key)"
+                    if full[part.key] == nil { full[part.key] = glass.value(forKeyPath: at) as? Double }
+                    guard let rest = full[part.key], rest != part.flat else { continue }
+                    play(glass, at) { part.flat + part.curve($0) * (rest - part.flat) }
+                }
+                let rim = rimLayer
+                play(rim, "opacity") { $0 }
+                for (key, rest) in [("diffuseAmountScale", 0.15), ("diffuseHeightScale", 8), ("diffuseSpreadScale", 0.65)] { play(rim, "effect.\(key)") { $0 * rest } }
+            } else { play(layer, "opacity") { $0 } }
+            // Grows from 90%, hanging from the top edge of macOS's window, 10 points above the glass.
+            let hook = CGPoint(x: bounds.midX, y: bounds.height + 10)
+            play(layer, "sublayerTransform") {
+                let z = 0.9 + 0.1 * $0
+                return NSValue(caTransform3D: CATransform3DMakeAffineTransform(CGAffineTransform(translationX: hook.x, y: hook.y).scaledBy(x: z, y: z).translatedBy(x: -hook.x, y: -hook.y)))
+            }
+            drop?.cancel(); drop = nil
+            guard let done else { return }
+            let work = DispatchWorkItem(block: done)
+            drop = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + spring.length, execute: work)
         }
     }
     /// Glass only gets its bright edge in an active window, which a pop-up never is, so this one says it is.
@@ -123,107 +317,68 @@ final class HUD {
     // Window and pill sit exactly where macOS puts its own.
     private static let size = NSSize(width: 367, height: 154), pill = NSRect(x: 30, y: 78, width: 307, height: 66)
     private static let systemGlass = 9   // the glass style macOS uses for this pop-up
-    private var panel: NSPanel?, hide: DispatchWorkItem?, wasBelow = false, leaving = false, symbol = "", stage = NSView()
-    private let label = NSTextField(labelWithString: ""), icon = NSImageView(), bar = Bar()
+    private var panel: NSPanel?, pill: Pill?, hide: DispatchWorkItem?
 
     func show(_ text: String, symbol: String, on screen: NSScreen?) {
-        label.stringValue = text
-        present(symbol, showsBar: false, on: screen)
+        present("text " + text, symbol, nil, text: text, on: screen)
     }
 
     func show(brightness d: Display) {
         // Above zero this is macOS's display. Below zero the sun becomes a moon and a second set of 16 empties as it gets darker.
-        let below = d.level < 0, notch = Display.notch(d.level)
-        if panel != nil, below != wasBelow {
-            let t = CATransition()
-            t.type = .fade; t.duration = 0.2
-            bar.layer?.add(t, forKey: "swap")
-        }
-        wasBelow = below
-        bar.lit = below ? Display.notchesBelow + notch : notch + 1
-        bar.needsDisplay = true
-        present(below ? "moon.fill" : "sun.min.fill", showsBar: true, on: d.screen)
+        let notch = Display.notch(d.level)
+        if d.level < 0 { present("moon", "moon.fill", Display.notchesBelow + notch, on: d.screen) }
+        else { present("sun", Self.symbol("sun", notch + 1), notch + 1, on: d.screen) }
     }
 
-    private func present(_ name: String, showsBar: Bool, on screen: NSScreen?) {
-        guard let screen else { return }
-        let fresh = panel == nil, p = panel ?? makePanel()
-        panel = p
-        if fresh || name != symbol, let image = NSImage(systemSymbolName: name, accessibilityDescription: nil)?
-            // The moon is solid while the sun is mostly dots, so it needs to be smaller to look the same size.
-            .withSymbolConfiguration(.init(pointSize: name == "moon.fill" ? 20.5 : 25.5, weight: .medium)) {
-            if fresh { icon.image = image } else { icon.setSymbolImage(image, contentTransition: .replace) }
-            symbol = name
+    func show(volume: Double, on screen: NSScreen?) {
+        present("volume", Self.symbol("volume", volume * 16), volume * 16, on: screen)
+    }
+
+    /// The same shapes macOS picks. They change at each third of the bar.
+    private static func symbol(_ kind: String, _ segments: Double) -> String {
+        switch kind {
+        case "sun": segments / 16 > 1.0 / 3 ? "sun.max.fill" : "sun.min.fill"
+        case "volume": segments <= 0 ? "speaker.slash.fill" : "speaker.wave.\(segments / 16 > 2.0 / 3 ? 3 : segments / 16 > 1.0 / 3 ? 2 : 1).fill"
+        default: "moon.fill"
         }
-        bar.isHidden = !showsBar; label.isHidden = showsBar
-        if fresh {
+    }
+
+    private func present(_ kind: String, _ symbol: String, _ segments: Double?, text: String = "", on screen: NSScreen?) {
+        guard let screen else { return }
+        let p = panel ?? makePanel()
+        if panel == nil {
             let x = controlCenter.midX(on: screen).map { min(($0 - Self.size.width / 2).rounded(), screen.frame.maxX - Self.size.width) }
             p.setFrameOrigin(NSPoint(x: x ?? screen.frame.maxX - Self.size.width - 13, y: screen.visibleFrame.maxY - Self.size.height + 1))
+            panel = p
         }
         p.orderFrontRegardless()
-        if fresh || leaving { animate(in: true) }
+        if let pill {
+            pill.set(kind: kind, symbol: symbol, segments: segments, text: text)
+            pill.whenBuilt { [weak pill] in pill?.show(true) }
+        } else {
+            let new = Pill(frame: Self.pill)
+            pill = new
+            new.set(kind: kind, symbol: symbol, segments: segments, text: text)
+            p.contentView?.addSubview(new)
+            new.whenBuilt { [weak new] in new?.show(true) }
+        }
         hide?.cancel()
         let work = DispatchWorkItem { [weak self] in
-            guard let self else { return }
-            animate(in: false)
-            let close = DispatchWorkItem { [weak self] in self?.panel?.close(); self?.panel = nil; self?.leaving = false }
-            hide = close
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.45, execute: close)
+            self?.pill?.show(false) { [weak self] in self?.panel?.close(); self?.panel = nil; self?.pill = nil }
         }
         hide = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1, execute: work)
-    }
-
-    /// macOS's motion: springs in from 90% size, hanging from its top edge, and leaves the same way. Fading lags the growth on the way in and leads it on the way out.
-    private func animate(in showing: Bool) {
-        guard let layer = stage.layer else { return }
-        let small = CGAffineTransform(translationX: Self.pill.midX, y: Self.pill.maxY).scaledBy(x: 0.9, y: 0.9).translatedBy(x: -Self.pill.midX, y: -Self.pill.maxY)
-        let hidden = CATransform3DMakeAffineTransform(small), now = leaving || !showing ? layer.presentation() : nil
-        func spring(_ key: String, _ from: Any, _ to: Any, _ time: Double) {
-            let a = CASpringAnimation(perceptualDuration: time, bounce: 0)
-            a.keyPath = key; a.fromValue = from; a.toValue = to
-            a.duration = a.settlingDuration
-            a.fillMode = .both; a.isRemovedOnCompletion = showing
-            layer.add(a, forKey: key)
-        }
-        spring("transform", NSValue(caTransform3D: now?.transform ?? (showing ? hidden : CATransform3DIdentity)), NSValue(caTransform3D: showing ? CATransform3DIdentity : hidden), 0.4)
-        spring("opacity", now?.opacity ?? (showing ? 0 : 1), showing ? 1 : 0, showing ? 0.5 : 0.3)
-        leaving = !showing
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.96, execute: work)
     }
 
     private func makePanel() -> NSPanel {
-        let frame = NSRect(origin: .zero, size: Self.size), pill = Self.pill
+        let frame = NSRect(origin: .zero, size: Self.size)
         let p = Panel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         p.isReleasedWhenClosed = false
         p.isOpaque = false; p.backgroundColor = .clear; p.ignoresMouseEvents = true; p.hasShadow = false
         p.level = NSWindow.Level(2005)   // the level macOS uses for its own
         p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
-        let content = NSView(frame: NSRect(origin: .zero, size: pill.size)), root = NSView(frame: frame)
-        stage = NSView(frame: frame)
-        stage.wantsLayer = true
-        stage.layer?.anchorPoint = .zero   // so the motion can be measured from the corner
-        root.addSubview(stage)
-        icon.frame = NSRect(x: 20, y: 17.5, width: 32, height: 32)
-        bar.frame = NSRect(x: 62, y: 31, width: 214, height: 4)
-        label.font = .systemFont(ofSize: 15, weight: .medium); label.textColor = .white
-        icon.contentTintColor = .white
-        bar.wantsLayer = true
-        label.frame = NSRect(x: 62, y: 23, width: 214, height: 20)
-        [icon, bar, label].forEach(content.addSubview)
-        if #available(macOS 26, *) {
-            let glass = NSGlassEffectView(frame: pill)
-            glass.cornerRadius = pill.height / 2
-            if glass.responds(to: NSSelectorFromString("set_variant:")) { glass.setValue(Self.systemGlass, forKey: "_variant") }
-            glass.contentView = content
-            stage.addSubview(glass)
-        } else {
-            let blur = NSVisualEffectView(frame: pill)
-            blur.appearance = NSAppearance(named: .darkAqua)
-            blur.material = .hudWindow; blur.state = .active; blur.wantsLayer = true; blur.layer?.cornerRadius = pill.height / 2
-            blur.addSubview(content)
-            stage.addSubview(blur)
-        }
-        p.contentView = root
+        p.contentView = NSView(frame: frame)
+        p.contentView?.wantsLayer = true
         return p
     }
 }
@@ -270,6 +425,18 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             guard let self, let d = target else { return false }
             d.step(direction, fine: fine)
             hud.show(brightness: d)
+            return true
+        }
+        brightnessKeys.volume = { [weak self] key, fine in
+            guard let self, !Settings.volumeOff, let speaker = Speaker.builtIn else { return false }   // headphones and others stay with macOS
+            switch key {
+            case .mute: speaker.muted.toggle()
+            case .up, .down:
+                let size = fine ? 0.25 : 1.0, now = speaker.volume * 16 / size
+                speaker.muted = false
+                speaker.volume = (key == .up ? (now + 0.01).rounded(.down) + 1 : (now - 0.01).rounded(.up) - 1) * size / 16
+            }
+            hud.show(volume: speaker.muted ? 0 : speaker.volume, on: NSScreen.main ?? NSScreen.screens.first)
             return true
         }
         syncBrightnessKeys()
@@ -409,6 +576,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             if Settings.keysBelowZero { AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary) }
             self?.syncBrightnessKeys()
         })
+        if Settings.keysBelowZero { options.addItem(ActionItem("Show Volume in the Same Pop-Up", on: !Settings.volumeOff) { Settings.volumeOff.toggle() }) }
         let wake = NSMenu(), wakeItem = NSMenuItem(title: "Wake Time", action: nil, keyEquivalent: "")
         for half in 8...24 {
             let m = Double(half * 30), h = half / 2
