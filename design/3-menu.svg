@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 18 18" fill="black">
+  <path fill-rule="evenodd" d="M2 13 V8 A7 7 0 0 1 16 8 V13 H13.75 V8 A4.75 4.75 0 0 0 4.25 8 V13Z"/>
+  <rect x="1.5" y="14.5" width="15" height="2" rx="1.0"/>
+  <path fill-rule="evenodd" d="M9 5 Q9.6 7.9 12.5 8.5 Q9.6 9.1 9 12 Q8.4 9.1 5.5 8.5 Q8.4 7.9 9 5Z"/>
+</svg>
