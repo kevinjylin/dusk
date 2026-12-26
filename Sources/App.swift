@@ -57,12 +57,11 @@ final class SliderRow: NSView {
 
 /// On-screen readout drawn to match the one macOS shows. Built on demand and released again, so it costs nothing at rest.
 final class HUD {
-    /// macOS's bar: 16 segments, one per key press.
+    /// macOS's bar: 16 segments, one per key press. White in Light Mode too, like everything on this glass.
     private final class Bar: NSView {
         var lit = 0.0
         override func draw(_ dirty: NSRect) {
-            let ink = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? NSColor.white : .black
-            let pitch = bounds.width / 16
+            let ink = NSColor.white, pitch = bounds.width / 16
             NSBezierPath(roundedRect: bounds, xRadius: 2, yRadius: 2).addClip()
             for i in 0..<16 {
                 var r = NSRect(x: Double(i) * pitch, y: 0, width: pitch, height: bounds.height)
@@ -83,6 +82,44 @@ final class HUD {
         @objc(_hasActiveControls) func hasActiveControls() -> Bool { true }
         @objc(_hasActiveAppearanceIgnoringKeyFocus) func hasActiveAppearanceIgnoringKeyFocus() -> Bool { true }
     }
+    /// macOS centres its pop-up under the Control Center icon, which moves as the clock beside it gets wider or narrower.
+    /// Needs the same Accessibility permission as the brightness keys. nil without it.
+    private struct ControlCenter {
+        private var item: AXUIElement?
+
+        private static func read(_ e: AXUIElement, _ key: String) -> CFTypeRef? {
+            var v: CFTypeRef?
+            return AXUIElementCopyAttributeValue(e, key as CFString, &v) == .success ? v : nil
+        }
+        private static func children(_ e: AXUIElement) -> [AXUIElement] { read(e, kAXChildrenAttribute) as? [AXUIElement] ?? [] }
+        private static func span(_ e: AXUIElement) -> ClosedRange<Double>? {
+            var at = CGPoint.zero, size = CGSize.zero
+            guard let p = read(e, kAXPositionAttribute), let s = read(e, kAXSizeAttribute),
+                  AXValueGetValue(p as! AXValue, .cgPoint, &at), AXValueGetValue(s as! AXValue, .cgSize, &size), size.width > 0 else { return nil }
+            return at.x...(at.x + size.width)
+        }
+        private static func find() -> AXUIElement? {
+            for owner in ["com.apple.MenuBarAgent", "com.apple.controlcenter"] {   // newer and older versions of macOS
+                guard let app = NSRunningApplication.runningApplications(withBundleIdentifier: owner).first else { continue }
+                let root = AXUIElementCreateApplication(app.processIdentifier)
+                AXUIElementSetMessagingTimeout(root, 0.1)   // the pop-up must not wait for a busy menu bar
+                guard let bar = read(root, kAXExtrasMenuBarAttribute) else { continue }
+                for child in children(bar as! AXUIElement) {
+                    if let e = ([child] + children(child)).first(where: { read($0, kAXIdentifierAttribute) as? String == "com.apple.menuextra.controlcenter" }) { return e }
+                }
+            }
+            return nil
+        }
+
+        mutating func midX(on screen: NSScreen) -> Double? {
+            guard AXIsProcessTrusted() else { return nil }
+            var place = item.flatMap(Self.span)
+            if place == nil { item = Self.find(); place = item.flatMap(Self.span) }
+            guard let place, screen.frame.minX...screen.frame.maxX ~= place.lowerBound else { return nil }
+            return (place.lowerBound + place.upperBound) / 2
+        }
+    }
+    private var controlCenter = ControlCenter()
     // Window and pill sit exactly where macOS puts its own.
     private static let size = NSSize(width: 367, height: 154), pill = NSRect(x: 30, y: 78, width: 307, height: 66)
     private static let systemGlass = 9   // the glass style macOS uses for this pop-up
@@ -118,9 +155,11 @@ final class HUD {
             if fresh { icon.image = image } else { icon.setSymbolImage(image, contentTransition: .replace) }
             symbol = name
         }
-        icon.contentTintColor = p.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? .white : .black
         bar.isHidden = !showsBar; label.isHidden = showsBar
-        p.setFrameOrigin(NSPoint(x: screen.frame.maxX - Self.size.width - 13, y: screen.visibleFrame.maxY - Self.size.height + 1))
+        if fresh {
+            let x = controlCenter.midX(on: screen).map { min(($0 - Self.size.width / 2).rounded(), screen.frame.maxX - Self.size.width) }
+            p.setFrameOrigin(NSPoint(x: x ?? screen.frame.maxX - Self.size.width - 13, y: screen.visibleFrame.maxY - Self.size.height + 1))
+        }
         p.orderFrontRegardless()
         if fresh || leaving { animate(in: true) }
         hide?.cancel()
@@ -166,7 +205,8 @@ final class HUD {
         root.addSubview(stage)
         icon.frame = NSRect(x: 20, y: 17.5, width: 32, height: 32)
         bar.frame = NSRect(x: 62, y: 31, width: 214, height: 4)
-        label.font = .systemFont(ofSize: 15, weight: .medium); label.textColor = .labelColor
+        label.font = .systemFont(ofSize: 15, weight: .medium); label.textColor = .white
+        icon.contentTintColor = .white
         bar.wantsLayer = true
         label.frame = NSRect(x: 62, y: 23, width: 214, height: 20)
         [icon, bar, label].forEach(content.addSubview)
@@ -178,6 +218,7 @@ final class HUD {
             stage.addSubview(glass)
         } else {
             let blur = NSVisualEffectView(frame: pill)
+            blur.appearance = NSAppearance(named: .darkAqua)
             blur.material = .hudWindow; blur.state = .active; blur.wantsLayer = true; blur.layer?.cornerRadius = pill.height / 2
             blur.addSubview(content)
             stage.addSubview(blur)

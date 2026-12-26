@@ -11,7 +11,7 @@ Dusk is an independent project. It is not affiliated with Lunar or f.lux and con
 ## What it does
 
 - **Sub-zero dimming.** Keep pressing the brightness key past the minimum and the picture keeps getting darker. The last step switches the backlight off, and one press brings it back.
-- **The same pop-up as macOS** in Dark Mode, until you go below zero, when the sun becomes a moon.
+- **The same pop-up as macOS**, until you go below zero, when the sun becomes a moon.
 - **Warmth.** Follows sunrise and sunset, then gets warmer before bed.
 - **BlackOut and FaceLight.** Turn the screen off without sleeping, or use it as a light.
 - **Night Shift and True Tone** switches.
