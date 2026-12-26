@@ -1,0 +1,153 @@
+import AppKit
+
+struct RGB: Equatable {
+    var r, g, b: Float
+
+    /// The colour a glowing body at this temperature has on a Display P3 screen, relative to 6500 K daylight.
+    static func kelvin(_ k: Double) -> RGB {
+        func linear(_ t: Double) -> (Double, Double, Double) {
+            // Krystek's fit of the Planckian locus, good from 1000 K to 15000 K
+            let u = (0.860117757 + 1.54118254e-4 * t + 1.28641212e-7 * t * t) / (1 + 8.42420235e-4 * t + 7.08145163e-7 * t * t)
+            let v = (0.317398726 + 4.22806245e-5 * t + 4.20481691e-8 * t * t) / (1 - 2.89741816e-5 * t + 1.61456053e-7 * t * t)
+            let d = 2 * u - 8 * v + 4, x = 3 * u / d, y = 2 * v / d, X = x / y, Z = (1 - x - y) / y
+            return (2.4934969 * X - 0.9313836 - 0.4027108 * Z, -0.8294890 * X + 1.7626641 + 0.0236247 * Z, 0.0358458 * X - 0.0761724 + 0.9568845 * Z)
+        }
+        let c = linear(k), w = linear(6500), v = [c.0 / w.0, c.1 / w.1, c.2 / w.2], top = v.max()!
+        let e = v.map { Float(pow(max(0, $0 / top), 1 / 2.2)) }
+        return RGB(r: e[0], g: e[1], b: e[2])
+    }
+}
+
+/// When it is day, evening or bedtime, and how warm each should be. All times are minutes after local midnight.
+struct Schedule {
+    enum Phase: String { case day = "Daytime", evening = "Evening", bedtime = "Bedtime" }
+
+    var temperatures: [Phase: Double] = [.day: 6500, .evening: 3400, .bedtime: 1900]
+    var wake = 480.0
+    var sunrise = 420.0, sunset = 1080.0
+    var bedtime: Double { (wake - 540 + 1440).truncatingRemainder(dividingBy: 1440) }
+
+    private static func ramp(_ x: Double, _ a: Double, _ b: Double) -> Double { let t = min(1, max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t) }
+
+    /// Daylight fades over the hour around sunrise and sunset. Bedtime fades in over an hour and out over the half hour before waking.
+    func weights(_ t: Double) -> (sun: Double, late: Double) {
+        let since = (t - bedtime + 60 + 2880).truncatingRemainder(dividingBy: 1440)
+        return (Self.ramp(t, sunrise - 30, sunrise + 30) * (1 - Self.ramp(t, sunset - 30, sunset + 30)), Self.ramp(since, 0, 60) * (1 - Self.ramp(since, 570, 600)))
+    }
+
+    func phase(_ t: Double) -> Phase { let w = weights(t); return w.late > 0.5 ? .bedtime : w.sun > 0.5 ? .day : .evening }
+
+    func kelvin(_ t: Double) -> Double {
+        let w = weights(t), m = { (p: Phase) in 1e6 / temperatures[p]! }   // blending 1/K looks even to the eye
+        let base = m(.evening) + (m(.day) - m(.evening)) * w.sun
+        return 1e6 / (base + (m(.bedtime) - base) * w.late)
+    }
+
+    /// NOAA's sunrise equation, accurate to a couple of minutes.
+    static func sun(latitude: Double, longitude: Double, dayOfYear: Int, utcOffset: Double) -> (rise: Double, set: Double) {
+        let g = 2 * Double.pi / 365 * Double(dayOfYear - 1), rad = Double.pi / 180
+        let eq = 229.18 * (0.000075 + 0.001868 * cos(g) - 0.032077 * sin(g) - 0.014615 * cos(2 * g) - 0.040849 * sin(2 * g))
+        let decl = 0.006918 - 0.399912 * cos(g) + 0.070257 * sin(g) - 0.006758 * cos(2 * g) + 0.000907 * sin(2 * g) - 0.002697 * cos(3 * g) + 0.00148 * sin(3 * g)
+        let c = cos(90.833 * rad) / (cos(latitude * rad) * cos(decl)) - tan(latitude * rad) * tan(decl)
+        let half = acos(min(1, max(-1, c))) / rad, noon = 720 - 4 * longitude - eq + utcOffset   // clamped: polar day and night
+        return (noon - 4 * half, noon + 4 * half)
+    }
+}
+
+/// Warms the screen in the evening. Wakes once a minute while on, and only touches the screen when the colour changes.
+final class Warmth {
+    static let range = 1200.0...6500.0
+    private static let flux = "org.herf.Flux", d = UserDefaults.standard
+
+    var displays: () -> [Display] = { [] }
+    private(set) var pausedUntil: Date?
+    private var shown = 6500.0, goal = 6500.0, glide: Timer?, tick: Timer?
+    private var held: (phase: Schedule.Phase, kelvin: Double)?   // what the slider was left at, until the next phase
+
+    var enabled: Bool { get { !Self.d.bool(forKey: "warmthOff") } set { Self.d.set(!newValue, forKey: "warmthOff"); update() } }
+    var wake: Double { get { Self.d.object(forKey: "wake") as? Double ?? 480 } set { Self.d.set(newValue, forKey: "wake"); held = nil; update() } }
+    /// Two apps cannot share the colour table, so Dusk stands aside for as long as f.lux is open.
+    private(set) var fluxIsOpen = false
+    private var appList: NSKeyValueObservation?
+    static var fluxApp: NSRunningApplication? { NSRunningApplication.runningApplications(withBundleIdentifier: flux).first { !$0.isTerminated } }
+
+    func start() {
+        importFlux()
+        // The launch and quit notifications skip menu bar apps, which f.lux is. The list of running apps does not.
+        appList = NSWorkspace.shared.observe(\.runningApplications) { [weak self] workspace, _ in
+            let open = workspace.runningApplications.contains { $0.bundleIdentifier == Self.flux && !$0.isTerminated }
+            guard let self, open != fluxIsOpen else { return }
+            fluxIsOpen = open
+            update(gently: false)   // straight to the right colour, with no flash of daylight in between
+        }
+        fluxIsOpen = Self.fluxApp != nil
+        update()
+    }
+
+    /// First run only: carries over the temperatures, wake time and location already set in f.lux.
+    private func importFlux() {
+        guard Self.d.object(forKey: "temp.Bedtime") == nil else { return }
+        func old(_ key: String) -> Any? { CFPreferencesCopyAppValue(key as CFString, Self.flux as CFString) }
+        for (phase, key) in [(Schedule.Phase.day, "dayColorTemp"), (.evening, "nightColorTemp"), (.bedtime, "lateColorTemp")] {
+            Self.d.set((old(key) as? NSNumber)?.doubleValue ?? Schedule().temperatures[phase]!, forKey: "temp." + phase.rawValue)
+        }
+        if let w = (old("wakeTime") as? NSNumber)?.doubleValue { Self.d.set(w, forKey: "wake") }
+        if let l = (old("location") as? String)?.split(separator: ",").compactMap({ Double($0.trimmingCharacters(in: .whitespaces)) }), l.count == 2 { Self.d.set(l, forKey: "location") }
+    }
+
+    var schedule: Schedule {
+        var s = Schedule()
+        s.wake = wake
+        for p in s.temperatures.keys { if let t = Self.d.object(forKey: "temp." + p.rawValue) as? Double { s.temperatures[p] = min(Self.range.upperBound, max(Self.range.lowerBound, t)) } }
+        if let l = Self.d.array(forKey: "location") as? [Double], l.count == 2 {
+            let day = Calendar.current.ordinality(of: .day, in: .year, for: Date()) ?? 1
+            (s.sunrise, s.sunset) = Schedule.sun(latitude: l[0], longitude: l[1], dayOfYear: day, utcOffset: Double(TimeZone.current.secondsFromGMT()) / 60)
+        }
+        return s
+    }
+
+    static func minutes(_ date: Date = Date()) -> Double { let c = Calendar.current.dateComponents([.hour, .minute, .second], from: date); return Double(c.hour! * 60 + c.minute!) + Double(c.second!) / 60 }
+    var phase: Schedule.Phase { schedule.phase(Self.minutes()) }
+    var kelvin: Double { goal }
+
+    /// Dragging the slider sets the temperature for the current part of the day.
+    func set(_ k: Double) {
+        let p = phase
+        Self.d.set(k, forKey: "temp." + p.rawValue)
+        held = (p, k); goal = k; shown = k
+        stopGlide(); apply()
+    }
+
+    func togglePause() { pausedUntil = pausedUntil == nil ? Date() + 3600 : nil; update() }
+
+    func update(gently: Bool = true) {
+        let running = enabled && !fluxIsOpen
+        if let p = pausedUntil, p <= Date() { pausedUntil = nil }
+        if running, tick == nil {
+            let t = Timer(timeInterval: 60, repeats: true) { [weak self] _ in self?.update() }
+            t.tolerance = 15
+            RunLoop.main.add(t, forMode: .common); tick = t
+        } else if !running { tick?.invalidate(); tick = nil }
+        guard !fluxIsOpen else { return standAside() }
+
+        let s = schedule, now = Self.minutes()
+        if held?.phase != s.phase(now) { held = nil }
+        goal = running && pausedUntil == nil ? held?.kelvin ?? s.kelvin(now) : 6500
+        if !gently { stopGlide(); shown = goal; return apply() }
+        guard abs(1e6 / goal - 1e6 / shown) > 0.05, glide == nil else { return }
+        let t = Timer(timeInterval: 1.0 / 60, repeats: true) { [weak self] _ in
+            guard let self else { return }
+            let from = 1e6 / shown, to = 1e6 / goal
+            if abs(to - from) < 0.5 { shown = goal; stopGlide() } else { shown = 1e6 / (from + (to - from) * 0.12) }
+            apply()
+        }
+        RunLoop.main.add(t, forMode: .common); glide = t
+    }
+
+    /// macOS drops the table after sleep and when screens or colour profiles change.
+    func reapply() { guard !fluxIsOpen, shown < 6495 else { return }; Display.setTint(nil, on: displays()); apply() }
+
+    private func apply() { Display.setTint(shown < 6495 ? .kelvin(shown) : nil, on: displays()) }
+    private func stopGlide() { glide?.invalidate(); glide = nil }
+    private func standAside() { stopGlide(); tick?.invalidate(); tick = nil; shown = 6500; goal = 6500; displays().forEach { $0.forgetTint() } }
+}
