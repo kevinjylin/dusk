@@ -1,0 +1,261 @@
+import AppKit
+
+/// One screen. `level` runs from -1 (screen off) through 0 (backlight at minimum) to 1.
+final class Display {
+    enum Backlight { case native, ddc(DDC), none }
+
+    static let deepestDim = 0.65   // the picture stays readable all the way down; the last step switches the light off instead
+    /// One step above off. Coming back from off always lands here, never at normal brightness.
+    static let darkestLit = -1 + 1 / notchesBelow
+    /// A MacBook's backlight switches off entirely at 0. This is the lowest setting that is still lit, and is what `level` 0 means.
+    static let lowestLit = 1.0 / 16
+
+    let id: CGDirectDisplayID
+    let name: String
+    let backlight: Backlight
+    private(set) var contrast: Double?
+    private(set) var volume: Double?
+    private(set) var dim = 0.0 { didSet { if (dim > 0) != (oldValue > 0) { Self.dimmingChanged() } } }
+    static var dimmingChanged: () -> Void = {}
+    private(set) var isBlackedOut = false
+
+    private var ddcBrightness = 0.5
+    private var restoreLevel: Double?
+    private var baseline: (r: [CGGammaValue], g: [CGGammaValue], b: [CGGammaValue])?
+    private var shade: NSWindow?, black: NSWindow?, face: NSWindow?
+    private var beforeFace: (level: Double, contrast: Double?)?
+
+    init(id: CGDirectDisplayID, name: String, ddc: DDC?) {
+        self.id = id
+        self.name = name
+        backlight = DisplayServicesCanChangeBrightness(id) ? .native : ddc.map { .ddc($0) } ?? .none
+        if case .ddc(let d) = backlight {
+            d.read(.brightness) { [weak self] in if let v = $0 { self?.ddcBrightness = v } }
+            d.read(.contrast) { [weak self] in self?.contrast = $0 }
+            d.read(.volume) { [weak self] in self?.volume = $0 }
+        }
+    }
+
+    var screen: NSScreen? { NSScreen.screens.first { $0.displayID == id } }
+    var hasDDC: Bool { if case .ddc = backlight { true } else { false } }
+    var maxLevel: Double { if case .none = backlight { 0 } else { 1 } }
+
+    private var hardware: Double {
+        switch backlight {
+        case .native: var v: Float = 0; return DisplayServicesGetBrightness(id, &v) == 0 ? max(0, (Double(v) - Self.lowestLit) / (1 - Self.lowestLit)) : 0
+        case .ddc: return ddcBrightness
+        case .none: return 0
+        }
+    }
+
+    private func setHardware(_ v: Double) {
+        switch backlight {
+        case .native: _ = DisplayServicesSetBrightness(id, Float(Self.lowestLit + v * (1 - Self.lowestLit)))
+        case .ddc(let d): ddcBrightness = v; d.write(.brightness, v)
+        case .none: break
+        }
+    }
+
+    var level: Double {
+        get { restoreLevel ?? goal ?? (dim > 0 ? -dim : hardware) }
+        set { stopGlide(); endBlackOut(); apply(newValue) }
+    }
+
+    private func apply(_ value: Double) {
+        let v = min(maxLevel, max(-1, value))
+        if v <= -1, case .native = backlight { _ = DisplayServicesSetBrightness(id, 0) }   // pointer and all, at once
+        else if dim == 0 || dim >= 1 || v >= 0 { setHardware(max(0, v)) }
+        dim = max(0, -v)
+        applyDim()
+    }
+
+    /// Nobody should open their Mac to a black screen and think it is broken.
+    func wake() { if dim >= 1 { level = Self.darkestLit } else { endBlackOut() } }
+
+    // MARK: Keyboard steps
+
+    /// Key presses move in notches: 15 above the lowest lit setting, as macOS has, and 16 more below it.
+    static let notchesAbove = 15.0, notchesBelow = 16.0
+    static func notch(_ level: Double) -> Double { level * (level < 0 ? notchesBelow : notchesAbove) }
+    static func level(notch: Double) -> Double { notch / (notch < 0 ? notchesBelow : notchesAbove) }
+
+    func step(_ direction: Double, fine: Bool = false) {
+        let size = fine ? 0.25 : 1.0, now = Self.notch(level) / size
+        glide(to: Self.level(notch: (direction > 0 ? (now + 0.01).rounded(.down) + 1 : (now - 0.01).rounded(.up) - 1) * size))
+    }
+
+    private var goal: Double?, shown = 0.0, glideTimer: Timer?
+
+    /// Eases to a level instead of jumping. The timer exists only while the picture is changing.
+    func glide(to value: Double) {
+        if goal == nil { shown = level }
+        endBlackOut()
+        goal = min(maxLevel, max(-1, value))
+        if goal! <= -1 || dim >= 1 { let v = goal!; stopGlide(); return apply(v) }   // off and back on are a switch, not a fade
+        guard glideTimer == nil else { return }
+        let t = Timer(timeInterval: 1.0 / 60, repeats: true) { [weak self] t in
+            guard let self, let goal else { return t.invalidate() }
+            let from = Self.notch(shown), to = Self.notch(goal)
+            if abs(to - from) < 0.03 { stopGlide(); apply(goal) }
+            else { shown = Self.level(notch: from + (to - from) * 0.25); apply(shown) }
+        }
+        RunLoop.main.add(t, forMode: .common)
+        glideTimer = t
+    }
+
+    private func stopGlide() { glideTimer?.invalidate(); glideTimer = nil; goal = nil }
+
+    func setContrast(_ v: Double) { if case .ddc(let d) = backlight { contrast = min(1, max(0, v)); d.write(.contrast, contrast!) } }
+    func setVolume(_ v: Double) { if case .ddc(let d) = backlight { volume = min(1, max(0, v)); d.write(.volume, volume!) } }
+
+    // MARK: Software dimming
+
+    func applyDim() {
+        guard dim > 0 else { return close(&shade) }
+        let w = shade ?? makeWindow(.black, level: .screenSaver, alpha: 0)
+        shade = w
+        // Screens whose backlight cannot be switched off get a black picture instead.
+        if dim >= 1, case .native = backlight { w.alphaValue = Self.deepestDim } else { w.alphaValue = dim >= 1 ? 1 : dim * Self.deepestDim }
+        // While off, a click brings the picture back, in case the keys are not available.
+        if dim >= 1, w.ignoresMouseEvents {
+            w.contentView = ClickView { [weak self] in self?.level = Self.darkestLit }
+            w.ignoresMouseEvents = false
+        } else if dim < 1 { w.ignoresMouseEvents = true }
+    }
+
+    // MARK: Colour table
+
+    private(set) var tint: RGB?
+
+    /// Multiplies each screen's own colour table, so its calibration is kept. nil puts it back.
+    static func setTint(_ tint: RGB?, on displays: [Display]) {
+        if tint != nil, displays.contains(where: { $0.baseline == nil }) {
+            CGDisplayRestoreColorSyncSettings()   // resets every screen, so all are read again
+            displays.forEach { $0.baseline = gamma($0.id); $0.tint = nil }
+        }
+        for d in displays where d.tint != tint {
+            guard let b = d.baseline else { continue }
+            let t = tint ?? RGB(r: 1, g: 1, b: 1)
+            CGSetDisplayTransferByTable(d.id, UInt32(b.r.count), b.r.map { $0 * t.r }, b.g.map { $0 * t.g }, b.b.map { $0 * t.b })
+            d.tint = tint
+            if tint == nil { d.baseline = nil }
+        }
+    }
+
+    /// Lets go without writing anything, because another app owns the table now.
+    func forgetTint() { tint = nil; baseline = nil }
+
+    static func gamma(_ id: CGDirectDisplayID) -> (r: [CGGammaValue], g: [CGGammaValue], b: [CGGammaValue])? {
+        let size = CGDisplayGammaTableCapacity(id)
+        guard size > 0 else { return nil }
+        var r = [CGGammaValue](repeating: 0, count: Int(size)), g = r, b = r, n: UInt32 = 0
+        guard CGGetDisplayTransferByTable(id, size, &r, &g, &b, &n) == .success, n > 0 else { return nil }
+        return (Array(r.prefix(Int(n))), Array(g.prefix(Int(n))), Array(b.prefix(Int(n))))
+    }
+
+    // MARK: BlackOut and FaceLight
+
+    func toggleBlackOut() { isBlackedOut ? endBlackOut() : beginBlackOut() }
+
+    private func beginBlackOut() {
+        endFaceLight()
+        restoreLevel = level
+        stopGlide()
+        isBlackedOut = true
+        let w = makeWindow(.black, level: NSWindow.Level(Int(CGShieldingWindowLevel())))
+        w.ignoresMouseEvents = false
+        w.contentView = ClickView { [weak self] in self?.endBlackOut() }   // a click always brings the picture back
+        black = w
+        if case .native = backlight { _ = DisplayServicesSetBrightness(id, 0) } else { setHardware(0) }
+    }
+
+    func endBlackOut() {
+        guard isBlackedOut else { return }
+        isBlackedOut = false
+        close(&black)
+        let previous = restoreLevel ?? 0.5
+        restoreLevel = nil
+        setHardware(max(0, previous))   // always: the backlight is off, and sub-zero levels need it lit
+        if dim >= 1 { apply(Self.darkestLit) }
+    }
+
+    var isFaceLit: Bool { face != nil }
+
+    func toggleFaceLight() {
+        if isFaceLit { return endFaceLight() }
+        endBlackOut()
+        beforeFace = (level, contrast)
+        level = 1
+        setContrast(1)
+        face = makeWindow(NSColor(srgbRed: 1, green: 0.93, blue: 0.82, alpha: 1), level: .screenSaver, alpha: 0.8)
+    }
+
+    func endFaceLight() {
+        guard let old = beforeFace else { return }
+        beforeFace = nil
+        close(&face)
+        level = old.level
+        if let c = old.contrast { setContrast(c) }
+    }
+
+    // MARK: Lifecycle
+
+    /// Screens can move after sleep or a cable change.
+    func reapply() {
+        if let frame = screen?.frame { [shade, face, black].forEach { $0?.setFrame(frame, display: true) } }
+    }
+
+    func reset() {
+        stopGlide()
+        endBlackOut()
+        endFaceLight()
+        dim = 0
+        close(&shade)
+        Self.setTint(nil, on: [self])
+    }
+
+    private func close(_ w: inout NSWindow?) { w?.close(); w = nil }
+
+    private func makeWindow(_ color: NSColor, level: NSWindow.Level, alpha: CGFloat = 1) -> NSWindow {
+        let w = NSWindow(contentRect: screen?.frame ?? .zero, styleMask: .borderless, backing: .buffered, defer: false)
+        w.isReleasedWhenClosed = false
+        w.animationBehavior = .none
+        w.backgroundColor = color
+        w.hasShadow = false
+        w.alphaValue = alpha   // before it is shown, so it can never flash
+        w.ignoresMouseEvents = true
+        w.sharingType = .none
+        w.level = level
+        w.collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary, .ignoresCycle]
+        w.orderFrontRegardless()
+        return w
+    }
+
+    // MARK: Discovery
+
+    static func discover(reusing old: [Display]) -> [Display] {
+        let screens = NSScreen.screens
+        let services = screens.contains { !DisplayServicesCanChangeBrightness($0.displayID) } ? DDC.services() : []
+        let externals = screens.filter { !DisplayServicesCanChangeBrightness($0.displayID) }
+        return screens.map { s in
+            let id = s.displayID
+            if let known = old.first(where: { $0.id == id }) { return known }
+            let info = CoreDisplay_DisplayCreateInfoDictionary(id) as? [String: Any]
+            let path = info?["IODisplayLocation"] as? String
+            let match = services.first { $0.path == path } ?? (externals.count == 1 && services.count == 1 ? services[0] : nil)
+            return Display(id: id, name: s.localizedName, ddc: match.map { DDC(service: $0.service) })
+        }
+    }
+}
+
+final class ClickView: NSView {
+    private let action: () -> Void
+    init(_ action: @escaping () -> Void) { self.action = action; super.init(frame: .zero) }
+    required init?(coder: NSCoder) { nil }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func mouseDown(with event: NSEvent) { action() }
+}
+
+extension NSScreen {
+    var displayID: CGDirectDisplayID { deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID ?? 0 }
+}
