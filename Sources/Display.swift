@@ -59,13 +59,14 @@ final class Display {
 
     private var hardware: Double {
         switch backlight {
-        case .native: return raw.map { max(0, ($0 - Self.lowestLit) / (1 - Self.lowestLit)) } ?? 0
+        case .native: return (expected ?? raw).map { max(0, ($0 - Self.lowestLit) / (1 - Self.lowestLit)) } ?? 0
         case .ddc: return ddcBrightness
         case .none: return 0
         }
     }
 
     private func setHardware(_ v: Double) {
+        sent = nil
         switch backlight {
         case .native: _ = DisplayServicesSetBrightness(id, Float(Self.lowestLit + v * (1 - Self.lowestLit)))
         case .ddc(let d): ddcBrightness = v; d.write(.brightness, v)
@@ -89,6 +90,9 @@ final class Display {
     /// Below zero the backlight belongs at its minimum, but macOS raises it on its own: auto-brightness does so in the
     /// seconds after the lid opens. Left alone, the screen is bright while Dusk still says it is dimmed.
     func holdBacklight() {
+        if dim == 0, !isBlackedOut, sent != nil, let raw, raw < Self.lowestLit - 0.005 {   // macOS stepped further than it should have
+            sent = nil; _ = DisplayServicesSetBrightness(id, Float(Self.lowestLit)); return
+        }
         let held: Double
         if isBlackedOut || dim >= 1 { held = 0 } else if dim > 0 { held = Self.lowestLit } else { return }
         guard let raw, raw > held + 0.005 else { return }
@@ -108,8 +112,22 @@ final class Display {
     static func level(notch: Double) -> Double { notch / (notch < 0 ? notchesBelow : notchesAbove) }
 
     func step(_ direction: Double, fine: Bool = false) {
-        let size = fine ? 0.25 : 1.0, now = Self.notch(level) / size
-        glide(to: Self.level(notch: (direction > 0 ? (now + 0.01).rounded(.down) + 1 : (now - 0.01).rounded(.up) - 1) * size))
+        let size = fine ? 0.25 : 1.0   // to the nearest notch and then one further, as macOS does
+        glide(to: Self.level(notch: ((Self.notch(level) / size).rounded() + direction) * size))
+    }
+
+    private var sent: (raw: Double, at: Double)?
+    /// Where macOS is heading after a press it was just given. Its own value takes a moment to catch up.
+    private var expected: Double? { sent.flatMap { ProcessInfo.processInfo.systemUptime - $0.at < 0.3 ? $0.raw : nil } }
+
+    /// Whether macOS can take this step itself. It goes to the nearest notch and then one further, and its lowest one
+    /// switches the backlight off, so that one is never left to it.
+    func macOSCanStep(_ direction: Double, fine: Bool) -> Bool {
+        guard dim == 0, goal == nil, !isBlackedOut, !isFaceLit, let raw else { return false }
+        let size = fine ? 1.0 / 64 : 1.0 / 16, next = (((expected ?? raw) / size).rounded() + direction) * size
+        guard next > Self.lowestLit - 0.001 else { return false }
+        sent = (min(1, next), ProcessInfo.processInfo.systemUptime)
+        return true
     }
 
     private var goal: Double?, shown = 0.0, glideTimer: Timer?

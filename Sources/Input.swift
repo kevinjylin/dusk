@@ -1,5 +1,4 @@
 import AppKit
-import AudioToolbox
 import Carbon.HIToolbox
 
 /// Global shortcuts through Carbon: no permission prompt, and nothing runs until one is pressed.
@@ -48,19 +47,17 @@ final class HotKeys {
     }
 }
 
-/// Takes over the brightness keys so one app owns the whole range. Sharing them with macOS does not work: it fades
-/// gradually, so mid-hold readings are stale and it ends up switching the backlight off. Needs Accessibility permission.
-/// Subscribes to media-key events only, never to ordinary typing.
+/// Receives the brightness keys before macOS does. What macOS can show is sent on to it, so its own pop-up appears; the
+/// rest stays here. Needs Accessibility permission. Subscribes to media-key events only, never to ordinary typing.
 final class BrightnessKeys {
     private var tap: CFMachPort?
     private var source: CFRunLoopSource?
-    /// Returns true when the press was handled here and macOS should not see it.
-    var handler: (_ direction: Double, _ fine: Bool) -> Bool = { _, _ in false }
-    enum VolumeKey { case up, down, mute }
-    /// macOS keeps one pop-up and swaps its contents. Dusk can only do the same if it shows both brightness and volume.
-    var volume: (_ key: VolumeKey, _ fine: Bool) -> Bool = { _, _ in false }
+    var brightness: (_ direction: Double, _ fine: Bool) -> Void = { _, _ in }
+    /// Volume always stays with macOS. This only says that its pop-up is about to appear.
+    var volume: () -> Void = {}
     private var lastStep = 0.0
-    private var swallowing = false, lastCode = -1   // a key's release must go wherever its press went
+    private var ours = false   // a key's release must go wherever its press went
+    private static let mark: Int64 = 0x4455534B
     var isRunning: Bool { tap != nil }
 
     func start() {
@@ -84,59 +81,31 @@ final class BrightnessKeys {
     }
 
     private func consumes(_ event: CGEvent) -> Bool {
-        guard let e = NSEvent(cgEvent: event), e.subtype.rawValue == 8 else { return false }
-        let code = (e.data1 >> 16) & 0xFFFF, down = (e.data1 >> 8) & 0xFF == 0x0A
-        let volumeKeys = [0: VolumeKey.up, 1: .down, 7: .mute]
-        guard code == 2 || code == 3 || volumeKeys[code] != nil else { return false }   // brightness up, brightness down
-        if code != lastCode { swallowing = false; lastCode = code }
-        guard down else { return swallowing }
-        let mods = e.modifierFlags.intersection([.option, .shift, .control, .command]), now = ProcessInfo.processInfo.systemUptime
-        guard mods.isEmpty || mods == [.option, .shift] else { swallowing = false; return false }   // e.g. option opens Display settings
-        if e.data1 & 1 == 1, swallowing, now - lastStep < 0.055 { return true }   // held: keep an even, controllable pace
+        guard event.getIntegerValueField(.eventSourceUserData) != Self.mark, let e = NSEvent(cgEvent: event), e.subtype.rawValue == 8 else { return false }
+        let code = (e.data1 >> 16) & 0xFFFF, down = (e.data1 >> 8) & 0xFF == 0x0A, held = e.data1 & 1 == 1
+        let mods = e.modifierFlags.intersection([.option, .shift, .control, .command]), plain = mods.isEmpty || mods == [.option, .shift]   // e.g. option opens Settings
+        if [0, 1, 7].contains(code) {   // volume up, volume down, mute
+            if down, plain { volume() }
+            return false
+        }
+        guard code == 2 || code == 3 else { return false }   // brightness up, brightness down
+        guard down else { return ours }
+        ours = plain
+        guard plain else { return false }
+        let now = ProcessInfo.processInfo.systemUptime
+        if held, now - lastStep < 0.055 { return true }   // keep an even, controllable pace
         lastStep = now
-        if let key = volumeKeys[code] {
-            if key == .mute, e.data1 & 1 == 1 { return swallowing }   // holding mute must not flicker it
-            swallowing = volume(key, !mods.isEmpty)
-        } else { swallowing = handler(code == 2 ? 1 : -1, !mods.isEmpty) }
-        return swallowing
-    }
-}
-
-/// The Mac's own speakers. Volume on anything else keeps going through macOS, which knows about each kind of device.
-struct Speaker {
-    private let id: AudioObjectID
-
-    static var builtIn: Speaker? {
-        // Someone who has macOS play a sound with each press keeps macOS's version.
-        guard !UserDefaults.standard.bool(forKey: "com.apple.sound.beep.feedback") else { return nil }
-        guard let id: AudioObjectID = get(AudioObjectID(kAudioObjectSystemObject), kAudioHardwarePropertyDefaultOutputDevice, kAudioObjectPropertyScopeGlobal, 0),
-              let kind: UInt32 = get(id, kAudioDevicePropertyTransportType, kAudioObjectPropertyScopeGlobal, 0), kind == kAudioDeviceTransportTypeBuiltIn,
-              settable(id, kAudioHardwareServiceDeviceProperty_VirtualMainVolume), settable(id, kAudioDevicePropertyMute) else { return nil }
-        return Speaker(id: id)
+        brightness(code == 2 ? 1 : -1, !mods.isEmpty)
+        return true
     }
 
-    var volume: Double {
-        get { Double(Self.get(id, kAudioHardwareServiceDeviceProperty_VirtualMainVolume, kAudioObjectPropertyScopeOutput, Float32(0)) ?? 0) }
-        nonmutating set { Self.set(id, kAudioHardwareServiceDeviceProperty_VirtualMainVolume, Float32(min(1, max(0, newValue)))) }
-    }
-    var muted: Bool {
-        get { Self.get(id, kAudioDevicePropertyMute, kAudioObjectPropertyScopeOutput, UInt32(0)) == 1 }
-        nonmutating set { Self.set(id, kAudioDevicePropertyMute, UInt32(newValue ? 1 : 0)) }
-    }
-
-    private static func address(_ what: AudioObjectPropertySelector, _ scope: AudioObjectPropertyScope) -> AudioObjectPropertyAddress {
-        .init(mSelector: what, mScope: scope, mElement: kAudioObjectPropertyElementMain)
-    }
-    private static func get<T: BitwiseCopyable>(_ id: AudioObjectID, _ what: AudioObjectPropertySelector, _ scope: AudioObjectPropertyScope, _ empty: T) -> T? {
-        var a = address(what, scope), value = empty, size = UInt32(MemoryLayout<T>.size)
-        return AudioObjectGetPropertyData(id, &a, 0, nil, &size, &value) == noErr ? value : nil
-    }
-    private static func set<T: BitwiseCopyable>(_ id: AudioObjectID, _ what: AudioObjectPropertySelector, _ value: T) {
-        var a = address(what, kAudioObjectPropertyScopeOutput), v = value
-        AudioObjectSetPropertyData(id, &a, 0, nil, UInt32(MemoryLayout<T>.size), &v)
-    }
-    private static func settable(_ id: AudioObjectID, _ what: AudioObjectPropertySelector) -> Bool {
-        var a = address(what, kAudioObjectPropertyScopeOutput), yes: DarwinBoolean = false
-        return AudioObjectIsPropertySettable(id, &a, &yes) == noErr && yes.boolValue
+    /// Presses a brightness key for macOS. Always a single press, never a held one, so every step is one Dusk has counted.
+    func pressForMacOS(_ direction: Double, fine: Bool) {
+        for state in [0xA, 0xB] {
+            let flags = NSEvent.ModifierFlags(rawValue: UInt(state << 8)).union(fine ? [.option, .shift] : [])
+            let e = NSEvent.otherEvent(with: .systemDefined, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: 0, context: nil, subtype: 8, data1: (direction > 0 ? 2 : 3) << 16 | state << 8, data2: -1)?.cgEvent
+            e?.setIntegerValueField(.eventSourceUserData, value: Self.mark)
+            e?.post(tap: .cghidEventTap)
+        }
     }
 }

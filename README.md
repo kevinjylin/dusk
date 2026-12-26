@@ -11,7 +11,7 @@ Dusk is an independent project. It is not affiliated with Lunar or f.lux and con
 ## What it does
 
 - **Sub-zero dimming.** Keep pressing the brightness key past the minimum and the picture keeps getting darker. The last step switches the backlight off, and one press brings it back.
-- **The same pop-up as macOS**, with the same glass and motion, until you go below zero, when the sun becomes a moon.
+- **macOS's own pop-up** for normal brightness and volume. Below zero, Dusk's matching one takes its place and the sun becomes a moon.
 - **Warmth.** Follows sunrise and sunset, then gets warmer before bed.
 - **BlackOut and FaceLight.** Turn the screen off without sleeping, or use it as a light.
 - **Night Shift and True Tone** switches.
@@ -33,7 +33,7 @@ open /Applications/Dusk.app
 
 Then choose **Options → Dusk Handles Brightness Keys** in the menu and allow Dusk under Accessibility. Without that, use the slider or the shortcuts.
 
-macOS uses one pop-up for both brightness and volume, so Dusk also handles the volume keys for the Mac's own speakers. Headphones and other outputs stay with macOS. To leave volume alone, turn off **Options → Show Volume in the Same Pop-Up**.
+Above zero, Dusk passes each brightness press on to macOS. Volume keys always go straight to macOS.
 
 Dusk and f.lux cannot both control colour, so Dusk's warmth waits while f.lux is open.
 
@@ -55,6 +55,7 @@ Volume (⌘F11, ⌘F12) and contrast (⇧⌘F1, ⇧⌘F2) appear when a DDC moni
 - Only tested on one MacBook Air (M5) with macOS 27.3.
 - There is no way to set your location in the app yet. Dusk copies it from f.lux on first launch if f.lux has been set up. Otherwise it assumes sunrise at 7:00 and sunset at 18:00.
 - Sub-zero dimming is a dark layer over the screen, so the pointer stays bright until the last step.
+- Coming up from below zero, Dusk's pop-up stays until it fades. The next press after that shows macOS's own again.
 - It relies on private macOS interfaces, so a macOS update can break parts of it.
 
 ## How it works

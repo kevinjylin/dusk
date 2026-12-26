@@ -23,3 +23,8 @@ int DisplayServicesUnregisterForBrightnessChangeNotifications(CGDirectDisplayID 
 - (BOOL)enabled;
 - (BOOL)setEnabled:(BOOL)on;
 @end
+
+// QuartzCore
+@interface CAFilter : NSObject
++ (id)filterWithType:(NSString *)type;
+@end

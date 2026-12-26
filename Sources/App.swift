@@ -6,7 +6,6 @@ enum Settings {
     private static let d = UserDefaults.standard
     static var shortcutsOff: Bool { get { d.bool(forKey: "shortcutsOff") } set { d.set(newValue, forKey: "shortcutsOff") } }
     static var keysBelowZero: Bool { get { d.bool(forKey: "keysBelowZero") } set { d.set(newValue, forKey: "keysBelowZero") } }
-    static var volumeOff: Bool { get { d.bool(forKey: "volumeOff") } set { d.set(newValue, forKey: "volumeOff") } }
 }
 
 enum Tint {
@@ -108,19 +107,19 @@ final class HUD {
             let t = max(0, now - start), w = 2 * Double.pi / time, x = from - to, k = speed + w * x, e = exp(-w * t)
             return (to + (x + k * t) * e, (speed - w * k * t) * e)
         }
-        mutating func aim(_ target: Double, over seconds: Double) {
+        mutating func aim(_ target: Double, over seconds: Double, after delay: Double = 0) {
             let now = CACurrentMediaTime(), here = at(now)
-            self = Smooth(from: here.value, to: target, speed: here.speed, time: seconds, start: now)
+            self = Smooth(from: here.value, to: target, speed: delay > 0 ? 0 : here.speed, time: seconds, start: now + delay)
         }
-        var length: Double { time * 1.8 }
+        var end: Double { start + time * 1.8 }
     }
 
-    /// Plays a spring's path on a layer. Everything in the pop-up moves this way.
-    private static func play(_ spring: Smooth, on layer: CALayer?, _ key: String, _ value: (Double) -> Any) {
-        let length = spring.length, frames = Int(length * 60) + 1, a = CAKeyframeAnimation(keyPath: key)
-        a.values = (0...frames).map { value(min(1, max(0, spring.at(spring.start + Double($0) / Double(frames) * length).value))) }
+    /// Plays a value over time on a layer. Everything in the pop-up moves this way.
+    private static func play(on layer: CALayer?, _ key: String, until end: Double, keep: Bool, _ value: (Double) -> Any) {
+        let now = CACurrentMediaTime(), length = max(0.02, end - now), frames = Int(length * 60) + 1, a = CAKeyframeAnimation(keyPath: key)
+        a.values = (0...frames).map { value(now + Double($0) / Double(frames) * length) }
         a.duration = length
-        a.fillMode = .both; a.isRemovedOnCompletion = spring.to == 1
+        a.fillMode = .both; a.isRemovedOnCompletion = !keep
         layer?.add(a, forKey: key)
     }
 
@@ -135,22 +134,18 @@ final class HUD {
             super.init(frame: frame)
             wantsLayer = true
             icon.contentTintColor = .white; icon.imageScaling = .scaleNone
+            icon.frame = NSRect(x: -4, y: 17.5, width: 80, height: 32)
             label.frame = NSRect(x: 62, y: 23, width: 214, height: 20)
             label.font = .systemFont(ofSize: 15, weight: .medium); label.textColor = .white
             [icon, bar, label].forEach(addSubview)
         }
         required init?(coder: NSCoder) { nil }
 
-        /// macOS keeps the speaker itself still while its waves come and go, so these are not centred like the rest.
-        private static let nudge = ["speaker.slash.fill": NSPoint(x: -6.75, y: -1.5), "speaker.wave.1.fill": NSPoint(x: -5.25, y: -0.5), "speaker.wave.2.fill": NSPoint(x: -1.75, y: -0.5), "speaker.wave.3.fill": NSPoint(x: 1.25, y: -0.5)]
-
         func set(symbol name: String, segments: Double?, text: String, animated: Bool) {
             if name != symbol, let image = NSImage(systemSymbolName: name, accessibilityDescription: nil)?
                 // The moon is solid while the sun is mostly dots, so it needs to be smaller to look the same size.
                 .withSymbolConfiguration(.init(pointSize: name == "moon.fill" ? 20.5 : 25.5, weight: .medium)) {
-                if animated { icon.setSymbolImage(image, contentTransition: .replace) } else { icon.image = image }
-                let by = Self.nudge[name] ?? .zero
-                icon.frame = NSRect(x: -4 + by.x, y: 17.5 + by.y, width: 80, height: 32)
+                icon.image = image   // a plain swap, as macOS does it
                 symbol = name
             }
             if let segments { bar.set(segments, animated: animated) }
@@ -161,15 +156,19 @@ final class HUD {
         func fade(in showing: Bool) {
             fade = showing ? Smooth() : Smooth(from: 1, to: 1)
             fade.aim(showing ? 1 : 0, over: 0.15)
-            HUD.play(fade, on: layer, "opacity") { $0 }
-            if !showing { DispatchQueue.main.asyncAfter(deadline: .now() + fade.length) { [weak self] in self?.removeFromSuperview() } }
+            HUD.play(on: layer, "opacity", until: fade.end, keep: !showing) { [fade] in fade.at($0).value }
+            if !showing { DispatchQueue.main.asyncAfter(deadline: .now() + 0.27) { [weak self] in self?.removeFromSuperview() } }
         }
     }
 
     /// The glass. There is only ever one, and its contents change, as in macOS.
     private final class Pill: NSView {
         private let holder: NSView
-        private var face: Face?, spring = Smooth(), full: [String: Double] = [:]
+        private let cover = Pill.makeCover()
+        private var face: Face?, full: [String: Double] = [:]
+        // How far each part has arrived. `veil` hides what is on macOS's pop-up while Dusk's lies over it.
+        private var contents = Smooth(), glass = Smooth(), size = Smooth(), veil = Smooth()
+        private var handingOver = false, runs = 0
 
         override init(frame: NSRect) {
             holder = NSView(frame: NSRect(origin: .zero, size: frame.size))
@@ -181,6 +180,7 @@ final class HUD {
                 glass.cornerRadius = frame.height / 2
                 if glass.responds(to: NSSelectorFromString("set_variant:")) { glass.setValue(HUD.systemGlass, forKey: "_variant") }
                 glass.contentView = holder
+                if let cover { cover.frame = bounds; layer?.addSublayer(cover) }   // under the glass
                 addSubview(glass)
             } else {
                 let blur = NSVisualEffectView(frame: bounds)
@@ -192,14 +192,29 @@ final class HUD {
         }
         required init?(coder: NSCoder) { nil }
 
+        /// Smears whatever is on screen behind the symbol and the bar, and leaves the rest of the pill clear.
+        private static func makeCover() -> CALayer? {
+            guard let kind = NSClassFromString("CABackdropLayer") as? CALayer.Type, let blur = CAFilter.filter(withType: "gaussianBlur") as? NSObject else { return nil }
+            let cover = kind.init(), mask = CALayer(), icon = CAGradientLayer(), bar = CAGradientLayer()
+            blur.setValue(14, forKey: "inputRadius")
+            cover.setValue(true, forKey: "windowServerAware")
+            cover.filters = [blur]
+            icon.type = .radial; icon.frame = CGRect(x: 10, y: 7, width: 52, height: 52)
+            icon.startPoint = CGPoint(x: 0.5, y: 0.5); icon.endPoint = CGPoint(x: 1, y: 1)
+            icon.colors = [CGColor.black, CGColor.black, CGColor.clear]; icon.locations = [0, 0.55, 1]
+            bar.frame = CGRect(x: 58, y: 26, width: 222, height: 14)
+            bar.colors = [CGColor.clear, CGColor.black, CGColor.black, CGColor.clear]; bar.locations = [0, 0.3, 0.7, 1]
+            [icon, bar].forEach(mask.addSublayer)
+            cover.mask = mask; cover.opacity = 0
+            return cover
+        }
+
         func set(kind: String, symbol: String, segments: Double?, text: String) {
             if let face, face.kind == kind { return face.set(symbol: symbol, segments: segments, text: text, animated: true) }
             let new = Face(kind: kind, frame: holder.bounds)
             new.set(symbol: symbol, segments: segments, text: text, animated: false)
             holder.addSubview(new)
             if let old = face {
-                // The outgoing bar and symbol set off towards the new value while they fade.
-                if let segments, kind != "moon", old.kind == "sun" || old.kind == "volume" { old.set(symbol: HUD.symbol(old.kind, segments), segments: segments, text: "", animated: true) }
                 old.fade(in: false); new.fade(in: true)
             }
             face = new
@@ -215,10 +230,11 @@ final class HUD {
         /// The bright line around the edge.
         private var rimLayer: CALayer? { find(in: layer) { $0.name == "@2" && String(describing: type(of: $0)) == "CASDFLayer" } }
 
+        private(set) var built = false
         /// The system builds the glass a moment after its view appears. Until then there is nothing to animate, so nothing is shown.
         func whenBuilt(tries: Int = 12, _ go: @escaping () -> Void) {
             layoutSubtreeIfNeeded(); displayIfNeeded()
-            guard #available(macOS 26, *), glassLayer == nil, tries > 0 else { layer?.opacity = 1; return go() }
+            guard #available(macOS 26, *), glassLayer == nil, tries > 0 else { layer?.opacity = 1; built = true; return go() }
             layer?.opacity = 0
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.004) { [weak self] in self?.whenBuilt(tries: tries - 1, go) }
         }
@@ -236,38 +252,71 @@ final class HUD {
                     ("inputSDRGradientDistance0", 0, even), ("inputSDRGradientDistance1", 0, even), ("inputShadowColorMatrixSaturation", 1, even)]
         }()
 
-        /// Appears or leaves. Everything follows one spring, as in macOS.
-        func show(_ visible: Bool, then done: (() -> Void)? = nil) {
-            if visible, spring.to == 1 { return }   // already there or on its way
-            spring.aim(visible ? 1 : 0, over: 0.5)
-            func play(_ layer: CALayer?, _ key: String, _ value: (Double) -> Any) { HUD.play(spring, on: layer, key, value) }
-            if let glass = glassLayer {
-                play(holder.layer, "opacity") { $0 }
+        /// Appears. Everything follows one spring, as in macOS. With macOS's own pop-up on screen, only the symbol and bar
+        /// arrive, on the glass that is already there; Dusk's glass takes over once macOS's starts to leave.
+        func appear(macOSLeavesIn wait: Double?) {
+            handingOver = false
+            if let wait {
+                if contents.at(CACurrentMediaTime()).value < 0.01 { size = Smooth(from: 1, to: 1) } else { size.aim(1, over: 0.3) }
+                contents.aim(1, over: 0.15); veil.aim(1, over: 0.1)
+                if glass.to == 0 || wait > 0 { glass.aim(1, over: 0.5, after: wait) }
+                run(cutAfter: nil)
+                let mine = runs
+                DispatchQueue.main.asyncAfter(deadline: .now() + wait + 0.35) { [weak self] in   // macOS's symbol has gone by now
+                    guard let self, runs == mine else { return }
+                    veil.aim(0, over: 0.15); run(cutAfter: nil)
+                }
+            } else if contents.to != 1 || size.to != 1 {
+                contents.aim(1, over: 0.5); glass.aim(1, over: 0.5); size.aim(1, over: 0.5); veil.aim(0, over: 0.5)
+                run(cutAfter: nil)
+            }
+        }
+
+        /// Leaves by itself, or in place while macOS's pop-up arrives underneath.
+        func leave(toMacOS: Bool, then done: @escaping () -> Void) {
+            if toMacOS, handingOver { return }
+            handingOver = toMacOS
+            if toMacOS {
+                // One glass thins out as the other builds up.
+                glass.aim(0, over: 0.5, after: 0.12)
+                contents.aim(0, over: 0.25, after: 0.12); veil.aim(0, over: 0.25, after: 0.12)
+            } else { contents.aim(0, over: 0.5); glass.aim(0, over: 0.5); size.aim(0, over: 0.5); veil.aim(0, over: 0.5, after: 0.15) }
+            // Visible for one response, then cut off on that frame. Closing the panel can take a few more.
+            run(cutAfter: toMacOS ? 0.65 : 0.5, done)
+        }
+
+        private func run(cutAfter cut: Double?, _ done: (() -> Void)? = nil) {
+            let end = max(contents.end, glass.end, size.end, veil.end), contents = contents, glass = glass, size = size, veil = veil
+            func at(_ s: Smooth, _ t: Double) -> Double { min(1, max(0, s.at(t).value)) }
+            func play(_ layer: CALayer?, _ key: String, _ value: (Double) -> Any) { HUD.play(on: layer, key, until: end, keep: cut != nil, value) }
+            if let lens = glassLayer {
+                play(holder.layer, "opacity") { at(contents, $0) }
                 for part in Self.lens {
-                    let at = "filters.glassBackground.\(part.key)"
-                    if full[part.key] == nil { full[part.key] = glass.value(forKeyPath: at) as? Double }
+                    let path = "filters.glassBackground.\(part.key)"
+                    if full[part.key] == nil { full[part.key] = lens.value(forKeyPath: path) as? Double }
                     guard let rest = full[part.key], rest != part.flat else { continue }
-                    play(glass, at) { part.flat + part.curve($0) * (rest - part.flat) }
+                    play(lens, path) { part.flat + part.curve(at(glass, $0)) * (rest - part.flat) }
                 }
                 let rim = rimLayer
-                play(rim, "opacity") { $0 }
-                for (key, rest) in [("diffuseAmountScale", 0.15), ("diffuseHeightScale", 8), ("diffuseSpreadScale", 0.65)] { play(rim, "effect.\(key)") { $0 * rest } }
-            } else { play(layer, "opacity") { $0 } }
+                play(rim, "opacity") { at(glass, $0) }
+                for (key, rest) in [("diffuseAmountScale", 0.15), ("diffuseHeightScale", 8), ("diffuseSpreadScale", 0.65)] { play(rim, "effect.\(key)") { at(glass, $0) * rest } }
+                play(cover, "opacity") { at(veil, $0) }
+            } else { play(layer, "opacity") { at(contents, $0) } }
             // Grows from 90%, hanging from the top edge of macOS's window, 10 points above the glass.
             let hook = CGPoint(x: bounds.midX, y: bounds.height + 10)
             play(layer, "sublayerTransform") {
-                let z = 0.9 + 0.1 * $0
+                let z = 0.9 + 0.1 * at(size, $0)
                 return NSValue(caTransform3D: CATransform3DMakeAffineTransform(CGAffineTransform(translationX: hook.x, y: hook.y).scaledBy(x: z, y: z).translatedBy(x: -hook.x, y: -hook.y)))
             }
-            // Keep the glass visible for one response, then cut it off on that frame.
-            // Closing the panel on the main thread can take a few more frames.
-            layer?.isHidden = !visible
-            guard let done else { layer?.removeAnimation(forKey: "dismiss"); return }
+            runs += 1
+            let mine = runs
+            layer?.isHidden = cut != nil
+            guard let cut else { layer?.removeAnimation(forKey: "dismiss"); return }
             let hold = CABasicAnimation(keyPath: "hidden")
-            hold.fromValue = false; hold.toValue = false; hold.duration = spring.time
+            hold.fromValue = false; hold.toValue = false; hold.duration = cut
             CATransaction.begin()
             CATransaction.setCompletionBlock { [weak self] in
-                if self?.spring.to == 0 { done() }   // a new press may have reversed the spring
+                if self?.runs == mine { done?() }   // a new press may have turned it around
             }
             layer?.add(hold, forKey: "dismiss")
             CATransaction.commit()
@@ -325,6 +374,7 @@ final class HUD {
     private static let size = NSSize(width: 367, height: 154), pill = NSRect(x: 30, y: 78, width: 307, height: 66)
     private static let systemGlass = 9   // the glass style macOS uses for this pop-up
     private var panel: NSPanel?, pill: Pill?, hide: Timer?
+    private var macOSShown = -10.0   // when macOS was last given something to show
 
     func show(_ text: String, symbol: String, on screen: NSScreen?) {
         present("text " + text, symbol, nil, text: text, on: screen)
@@ -334,20 +384,31 @@ final class HUD {
         // Above zero this is macOS's display. Below zero the sun becomes a moon and a second set of 16 empties as it gets darker.
         let notch = Display.notch(d.level)
         if d.level < 0 { present("moon", "moon.fill", Display.notchesBelow + notch, on: d.screen) }
-        else { present("sun", Self.symbol("sun", notch + 1), notch + 1, on: d.screen) }
+        else { present("sun", (notch + 1) / 16 > 1.0 / 3 ? "sun.max.fill" : "sun.min.fill", notch + 1, on: d.screen) }
     }
 
-    func show(volume: Double, on screen: NSScreen?) {
-        present("volume", Self.symbol("volume", volume * 16), volume * 16, on: screen)
+    /// Already on screen, so further presses stay here: two pop-ups must never cross.
+    var isShowing: Bool { pill != nil }
+
+    /// The first look-ups are slow, so they are done before the first key press.
+    func prepare() {
+        if let screen = NSScreen.main { _ = controlCenter.midX(on: screen) }
+        _ = Pill(frame: Self.pill)
+        for name in ["moon.fill", "sun.min.fill"] { _ = NSImage(systemSymbolName: name, accessibilityDescription: nil)?.cgImage(forProposedRect: nil, context: nil, hints: nil) }
     }
 
-    /// The same shapes macOS picks. They change at each third of the bar.
-    private static func symbol(_ kind: String, _ segments: Double) -> String {
-        switch kind {
-        case "sun": segments / 16 > 1.0 / 3 ? "sun.max.fill" : "sun.min.fill"
-        case "volume": segments <= 0 ? "speaker.slash.fill" : "speaker.wave.\(segments / 16 > 2.0 / 3 ? 3 : segments / 16 > 1.0 / 3 ? 2 : 1).fill"
-        default: "moon.fill"
-        }
+    /// macOS is about to show its own pop-up in the same place.
+    func makeWay() {
+        macOSShown = CACurrentMediaTime()
+        guard let pill else { return }
+        hide?.invalidate(); hide = nil
+        guard pill.built else { return close() }
+        pill.leave(toMacOS: true) { [weak self] in self?.close() }
+    }
+
+    private func close() {
+        panel?.close()
+        panel = nil; pill = nil; hide = nil
     }
 
     private func present(_ kind: String, _ symbol: String, _ segments: Double?, text: String = "", on screen: NSScreen?) {
@@ -362,7 +423,7 @@ final class HUD {
         p.orderFrontRegardless()
         if let pill {
             pill.set(kind: kind, symbol: symbol, segments: segments, text: text)
-            if hide != nil { reveal(pill) }   // otherwise still waiting for the first frame
+            if pill.built { reveal(pill) }
         } else {
             let new = Pill(frame: Self.pill)
             pill = new
@@ -371,19 +432,17 @@ final class HUD {
             p.contentView?.addSubview(new)
             // Match the first frame of a new system banner. Further presses update it immediately.
             DispatchQueue.main.asyncAfter(deadline: start) { [weak self] in
-                new.whenBuilt { self?.reveal(new) }
+                new.whenBuilt { if self?.pill === new { self?.reveal(new) } }
             }
         }
     }
 
     private func reveal(_ pill: Pill) {
-        pill.show(true)
+        let left = macOSShown + 1.06 - CACurrentMediaTime()   // macOS starts to leave about a second after its last key press
+        pill.appear(macOSLeavesIn: left > -0.25 ? max(0, left) : nil)
         hide?.invalidate()
         let timer = Timer(timeInterval: 1, repeats: false) { [weak self] _ in
-            self?.pill?.show(false) { [weak self] in
-                self?.panel?.close()
-                self?.panel = nil; self?.pill = nil; self?.hide = nil
-            }
+            self?.pill?.leave(toMacOS: false) { [weak self] in self?.close() }
         }
         RunLoop.main.add(timer, forMode: .common)
         hide = timer
@@ -441,25 +500,10 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         DistributedNotificationCenter.default().addObserver(forName: .init("com.apple.accessibility.api"), object: nil, queue: .main) { [weak self] _ in
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { self?.syncBrightnessKeys(announce: true) }
         }
-        brightnessKeys.handler = { [weak self] direction, fine in
-            guard let self, let d = target else { return false }
-            d.step(direction, fine: fine)
-            hud.show(brightness: d)
-            return true
-        }
-        brightnessKeys.volume = { [weak self] key, fine in
-            guard let self, !Settings.volumeOff, let speaker = Speaker.builtIn else { return false }   // headphones and others stay with macOS
-            switch key {
-            case .mute: speaker.muted.toggle()
-            case .up, .down:
-                let size = fine ? 0.25 : 1.0, now = speaker.volume * 16 / size
-                speaker.muted = false
-                speaker.volume = (key == .up ? (now + 0.01).rounded(.down) + 1 : (now - 0.01).rounded(.up) - 1) * size / 16
-            }
-            hud.show(volume: speaker.muted ? 0 : speaker.volume, on: NSScreen.main ?? NSScreen.screens.first)
-            return true
-        }
+        brightnessKeys.brightness = { [weak self] in self?.step($0, fine: $1) }
+        brightnessKeys.volume = { [weak self] in self?.hud.makeWay() }
         syncBrightnessKeys()
+        DispatchQueue.main.async { [hud] in hud.prepare() }
     }
 
     private func updateIcon() {
@@ -500,8 +544,13 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func step(_ direction: Double, fine: Bool = false) {
         guard let d = target else { return }
-        d.step(direction, fine: fine)
-        hud.show(brightness: d)
+        if brightnessKeys.isRunning, !hud.isShowing, d.macOSCanStep(direction, fine: fine) {
+            brightnessKeys.pressForMacOS(direction, fine: fine)
+            hud.makeWay()
+        } else {
+            d.step(direction, fine: fine)
+            hud.show(brightness: d)
+        }
     }
 
     private func registerShortcuts() {
@@ -596,7 +645,6 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             if Settings.keysBelowZero { AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary) }
             self?.syncBrightnessKeys()
         })
-        if Settings.keysBelowZero { options.addItem(ActionItem("Show Volume in the Same Pop-Up", on: !Settings.volumeOff) { Settings.volumeOff.toggle() }) }
         let wake = NSMenu(), wakeItem = NSMenuItem(title: "Wake Time", action: nil, keyEquivalent: "")
         for half in 8...24 {
             let m = Double(half * 30), h = half / 2
