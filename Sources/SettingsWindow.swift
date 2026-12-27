@@ -2,7 +2,7 @@ import SwiftUI
 import ServiceManagement
 
 enum SettingsPage: String, CaseIterable {
-    case general = "General", displays = "Displays", warmth = "Warmth", automation = "Automation"
+    case general = "General", displays = "Displays", warmth = "Warmth", automation = "Automation", apps = "App Rules"
 
     var identifier: NSToolbarItem.Identifier { .init(rawValue) }
 
@@ -11,6 +11,7 @@ enum SettingsPage: String, CaseIterable {
         case .warmth: "sun.horizon"
         case .displays: "display"
         case .automation: "clock.arrow.circlepath"
+        case .apps: "square.grid.2x2"
         case .general: "gearshape"
         }
     }
@@ -135,6 +136,7 @@ struct SettingsView: View {
             case .warmth: WarmthPanel(warmth: app.warmth)
             case .displays: displayPage
             case .automation: automationPage
+            case .apps: AppRulesPanel(automation: app.automation, warmth: app.warmth)
             case .general: generalPage
             }
         }
@@ -310,6 +312,58 @@ extension SettingsView {
                 }
             }
             Button("Add Time…", systemImage: "plus") { auto.editClock(nil); navigation.refresh() }
+        }
+    }
+}
+
+struct AppRulesPanel: View {
+    @ObservedObject var automation: Automation
+    @ObservedObject var warmth: Warmth
+    @State private var query = ""
+    private var rules: [String:LightRule] { automation.settings.rules }
+    private var apps: [String:String] {
+        var names = warmth.excluded
+        for key in rules.keys where names[key] == nil { names[key] = key }
+        for app in NSWorkspace.shared.runningApplications where app.activationPolicy == .regular {
+            if let id = app.bundleIdentifier { names[id] = app.localizedName ?? id }
+        }
+        return names.filter { query.isEmpty || $0.value.localizedCaseInsensitiveContains(query) }
+    }
+    var body: some View {
+        let names = apps
+        Section {
+            TextField("Search", text: $query, prompt: Text("Find an app")).textFieldStyle(.roundedBorder).labelsHidden()
+        } footer: {
+            Text("Rules apply when the app is in front.")
+        }
+        Section {
+            HStack {
+                Text("Application")
+                Spacer()
+                Text("Pause warmth").frame(width: 106)
+                Text("Brightness").frame(width: 104)
+            }.font(.callout).foregroundStyle(.secondary)
+            if names.isEmpty { Text("No matching applications.") }
+            ForEach(names.keys.sorted { names[$0]! < names[$1]! }, id: \.self) { id in
+                let name = names[id] ?? id
+                let rule = rules[id]
+                HStack {
+                    if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) {
+                        Image(nsImage: NSWorkspace.shared.icon(forFile: url.path)).resizable().frame(width: 22, height: 22)
+                    }
+                    Text(name).lineLimit(1).help(id)
+                    Spacer()
+                    Toggle("Pause warmth for " + name, isOn: Binding(get: { warmth.excluded[id] != nil }, set: { warmth.excluded[id] = $0 ? name : nil }))
+                        .labelsHidden().frame(width: 106)
+                    Menu(rule.map { ($0.relative ? "Δ " : "") + percent($0.brightness) } ?? "Default") {
+                        Button("Fixed…") { automation.editRule(id, relative: false) }
+                        Button("Offset…") { automation.editRule(id, relative: true) }
+                        if rule != nil {
+                            Button("Remove") { automation.settings.rules[id] = nil }
+                        }
+                    }.frame(width: 104)
+                }
+            }
         }
     }
 }
