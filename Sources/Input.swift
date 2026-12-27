@@ -7,7 +7,8 @@ final class HotKeys {
     private var keys: [UInt32: Key] = [:]
     private var refs: [EventHotKeyRef] = []
     private var timer: Timer?
-    private(set) var failures = 0
+    private var handler: EventHandlerRef?
+    private(set) var failedIndices = Set<Int>()
 
     init() {
         var types = [kEventHotKeyPressed, kEventHotKeyReleased].map { EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32($0)) }
@@ -16,19 +17,25 @@ final class HotKeys {
             GetEventParameter(event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID), nil, MemoryLayout<EventHotKeyID>.size, nil, &id)
             Unmanaged<HotKeys>.fromOpaque(context!).takeUnretainedValue().handle(id.id, pressed: GetEventKind(event) == UInt32(kEventHotKeyPressed))
             return noErr
-        }, 2, &types, Unmanaged.passUnretained(self).toOpaque(), nil)
+        }, 2, &types, Unmanaged.passUnretained(self).toOpaque(), &handler)
+    }
+
+    deinit {
+        timer?.invalidate()
+        refs.forEach { UnregisterEventHotKey($0) }
+        if let handler { RemoveEventHandler(handler) }
     }
 
     func set(_ list: [Key]) {
         timer?.invalidate()
         refs.forEach { UnregisterEventHotKey($0) }
-        refs = []; keys = [:]; failures = 0
+        refs = []; keys = [:]; failedIndices.removeAll()
         for (i, key) in list.enumerated() {
             var ref: EventHotKeyRef?
             let id = EventHotKeyID(signature: 0x4455534B, id: UInt32(i))
             if RegisterEventHotKey(UInt32(key.code), UInt32(key.mods), id, GetApplicationEventTarget(), 0, &ref) == noErr, let ref {
                 refs.append(ref); keys[UInt32(i)] = key
-            } else { failures += 1 }
+            } else { failedIndices.insert(i) }
         }
     }
 
