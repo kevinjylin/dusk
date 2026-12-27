@@ -54,6 +54,7 @@ struct LightSettings: Codable {
     var clock: [ClockPoint] = []
     var rules: [String: LightRule] = [:]
     var autoBlack = false
+    var autoDark = false
     var sensorContrast = false
     /// Lux to brightness percent. Round numbers, steeper in dim light because the eye responds to ratios.
     static let defaultPoints = [0:20,10:30,50:40,100:50,250:60,500:80,1000:100]
@@ -109,9 +110,11 @@ final class Automation: ObservableObject {
     }
 
     func sourceChanged(_ id: CGDirectDisplayID) {
-        guard settings.mode == .sync, source?.id == id else { return }
+        guard settings.mode == .sync, source?.id == id, !settings.autoDark else { return }
         tick()
     }
+    private var darkBefore: Bool?
+    private var lastDark: Bool?
     private(set) var warning: String?
     var front: NSRunningApplication? {
         let app = NSWorkspace.shared.frontmostApplication
@@ -126,10 +129,11 @@ final class Automation: ObservableObject {
         timer?.invalidate()
         timer = nil
         samples.removeAll()
+        if !settings.autoDark { restoreAppearance() }
         topology(force: automaticBlack == nil && connected.isEmpty)
         tick()
-        if settings.mode != .manual || !settings.rules.isEmpty || !saved.isEmpty {
-            let seconds: Double = settings.mode == .clock && settings.rules.isEmpty ? 5 : 1
+        if settings.mode != .manual || !settings.rules.isEmpty || settings.autoDark || !saved.isEmpty {
+            let seconds: Double = settings.mode == .clock && settings.rules.isEmpty && !settings.autoDark ? 5 : 1
             timer = Timer.scheduledTimer(withTimeInterval: seconds, repeats: true) { [weak self] _ in self?.tick() }
         }
     }
@@ -162,14 +166,15 @@ final class Automation: ObservableObject {
     }
 
     func tick() {
-        if settings.mode == .manual && settings.rules.isEmpty && saved.isEmpty {
+        if settings.mode == .manual && settings.rules.isEmpty && !settings.autoDark && saved.isEmpty {
             timer?.invalidate(); timer = nil
         }
         warning = nil
-        if settings.mode == .sensor {
+        if settings.mode == .sensor || settings.autoDark {
             if let lux = Ambient.lux() {
                 samples.append(lux)
                 if samples.count > 15 { samples.removeFirst() }
+                if settings.autoDark { updateAppearance(samples.reduce(0,+) / Double(samples.count)) }
             } else { samples.removeAll(); warning = "Ambient sensor unavailable" }
         }
         if let id = front?.bundleIdentifier { lastApp = id }
@@ -206,8 +211,26 @@ final class Automation: ObservableObject {
         if let c = value.1, let current = d.contrast, abs(current - c) > 0.004 { d.setContrast(c) }
     }
 
+    private func appearance(_ set: Bool? = nil) -> Bool? {
+        let command = set.map { "set dark mode to " + ($0 ? "true" : "false") } ?? "get dark mode"
+        var error: NSDictionary?
+        let result = NSAppleScript(source: "tell application \"System Events\" to tell appearance preferences to \(command)")?.executeAndReturnError(&error)
+        return error == nil ? result?.booleanValue : nil
+    }
+    private func updateAppearance(_ lux: Double) {
+        let dark = lux < 30
+        guard lastDark != dark else { return }
+        if darkBefore == nil { darkBefore = appearance() }
+        guard darkBefore != nil, appearance(dark) != nil else { warning = "Allow System Events in Automation"; return }
+        lastDark = dark
+    }
+    private func restoreAppearance() {
+        if let old = darkBefore, appearance() == lastDark { _ = appearance(old) }
+        darkBefore = nil; lastDark = nil
+    }
     func stop() {
         timer?.invalidate()
+        restoreAppearance()
         for d in screens() {
             if let old = saved[ObjectIdentifier(d)] {
                 d.endFaceLight(); d.endBlackOut(); d.level = old.0

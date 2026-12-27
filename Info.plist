@@ -10,5 +10,6 @@
 <key>CFBundleShortVersionString</key><string>1.0</string>
 <key>CFBundleVersion</key><string>2</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
+<key>NSAppleEventsUsageDescription</key><string>Auto Dark uses System Events to change the Mac appearance as room lighting changes.</string>
 <key>LSUIElement</key><true/>
 </dict></plist>

@@ -130,6 +130,7 @@ extension Automation {
         } else { sensor.addItem(.sectionHeader(title: "Sensor unavailable")) }
         sensor.addItem(ActionItem("Use 20% Contrast in Sensor Mode", on: settings.sensorContrast) { [self] in settings.sensorContrast.toggle() })
         sensor.addItem(ActionItem("Reset Sensor Curve") { [self] in settings.points = LightSettings.defaultPoints })
+        sensor.addItem(ActionItem("Dark Appearance Below 30 Lux", on: settings.autoDark) { [self] in settings.autoDark.toggle() })
         let presets = menu.branch("App Presets")
         let apps = NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular }
         let ids = Set(apps.compactMap(\.bundleIdentifier)).union(settings.rules.keys)
