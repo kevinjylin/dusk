@@ -29,6 +29,20 @@ precondition(first.apply(nil) { _ in fatalError("Redundant restore") })
 precondition(second.tint == warm && second.baseline != nil)
 print("Passed tint failure, restore failure, calibration and display isolation checks")
 
+var prefs = LightSettings()
+prefs.mode = .sync
+let decoded = try JSONDecoder().decode(LightSettings.self, from: JSONEncoder().encode(prefs))
+precondition(decoded.mode == .sync)
+
+if CommandLine.arguments.contains("--offscreen") {
+    let application = NSApplication.shared
+    application.setActivationPolicy(.prohibited)
+    let menu = NSMenu()
+    Automation().menu(in: menu)
+    precondition(menu.items.first?.submenu?.items.contains { $0.title == "Sync Source" } == true)
+    print("Offscreen menu initialized")
+}
+
 var combined = Display.ColourTable(baseline: baseline)
 precondition(combined.apply(warm, gain: 0.5) {
     precondition($0.r.last == 0.4 && $0.g.last == 0.15 && $0.b.last == 0.05)

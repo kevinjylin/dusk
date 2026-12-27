@@ -480,12 +480,16 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let hotKeys = HotKeys()
     private let brightnessKeys = BrightnessKeys(), hud = HUD()
     let warmth = Warmth()
+    let automation = Automation()
     private(set) var displays: [Display] = []
 
     func applicationDidFinishLaunching(_ note: Notification) {
         updateIcon()
         Display.dimmingChanged = { [weak self] in self?.updateIcon() }
-        Display.backlightChanged = { [weak self] id in self?.displays.first { $0.id == id }?.holdBacklight() }
+        Display.backlightChanged = { [weak self] id in
+            self?.displays.first { $0.id == id }?.holdBacklight()
+            self?.automation.sourceChanged(id)
+        }
         let menu = NSMenu()
         menu.delegate = self
         status.menu = menu
@@ -493,6 +497,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         warmth.displays = { [weak self] in self?.displays ?? [] }
         displaysChanged()
         warmth.start()
+        automation.screens = { [weak self] in self?.displays ?? [] }
+        automation.refresh()
         let center = NotificationCenter.default, workspace = NSWorkspace.shared.notificationCenter
         center.addObserver(self, selector: #selector(displaysChanged), name: NSApplication.didChangeScreenParametersNotification, object: nil)
         center.addObserver(self, selector: #selector(reapply), name: NSScreen.colorSpaceDidChangeNotification, object: nil)
@@ -521,7 +527,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if announce, brightnessKeys.isRunning, !was { hud.show("Brightness keys ready", symbol: "checkmark.circle.fill", on: NSScreen.main) }
     }
 
-    func applicationWillTerminate(_ note: Notification) { displays.forEach { $0.reset() } }
+    func applicationWillTerminate(_ note: Notification) { automation.stop(); displays.forEach { $0.reset() } }
 
     /// Shortcuts act on whichever screen the pointer is on.
     private var target: Display? {
@@ -534,6 +540,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let next = Display.discover(reusing: displays)
         displays.filter { d in !next.contains { $0 === d } }.forEach { $0.reset() }
         displays = next
+        automation.topology()
         reapply()
         registerShortcuts()
     }
@@ -552,6 +559,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             d.step(direction, fine: fine)
             hud.show(brightness: d)
         }
+        automation.manualStep(d)
     }
 
     private func registerShortcuts() {
@@ -592,6 +600,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func setLevel(_ v: Double) {
         guard let d = target else { return }
         d.glide(to: v)
+        automation.manualStep(d)
         hud.show(brightness: d)
     }
 
@@ -613,7 +622,10 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         for d in displays {
             menu.addItem(.sectionHeader(title: d.name))
-            slider("\(d.name) brightness", Display.notch(d.level), -Display.notchesBelow...Display.notch(d.maxLevel), { $0 < 0 ? "moon.fill" : "sun.max" }, { $0 <= -Display.notchesBelow ? "Off" : percent(Display.level(notch: $0)) }) { d.level = Display.level(notch: $0) }
+            slider("\(d.name) brightness", Display.notch(d.level), -Display.notchesBelow...Display.notch(d.maxLevel), { $0 < 0 ? "moon.fill" : "sun.max" }, { $0 <= -Display.notchesBelow ? "Off" : percent(Display.level(notch: $0)) }) { [weak self] in
+                d.level = Display.level(notch: $0)
+                self?.automation.manualStep(d)
+            }
             if let c = d.contrast { slider("\(d.name) contrast", c, 0...1, { _ in "circle.lefthalf.filled" }) { d.setContrast($0) } }
             if let v = d.volume { slider("\(d.name) volume", v, 0...1, { _ in "speaker.wave.2" }) { d.setVolume($0) } }
             menu.addItem(ActionItem("BlackOut", on: d.isBlackedOut, shortcut: "⌃⌘6") { d.toggleBlackOut() })
@@ -646,6 +658,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if Tint.trueToneSupported { menu.addItem(ActionItem("True Tone", on: Tint.trueTone, shortcut: "⌃⌘8") { Tint.trueTone.toggle() }) }
         menu.addItem(.separator())
 
+        automation.menu(in: menu)
         let options = NSMenu()
         let login = SMAppService.mainApp
         options.addItem(ActionItem("Open at Login", on: login.status == .enabled) {
