@@ -1,4 +1,8 @@
-# Dusk icon study
+# Dusk icon
+
+The current icon is [Dusk.icon](Dusk.icon), with a graphite horizon on silver. The menu bar uses the system symbols `sun.horizon.fill` and `moon.fill`.
+
+## Earlier icon study
 
 Open [compare.png](compare.png) at 100% to judge the 18 px glyphs. Each row shows normal and below-minimum dimming at 18 px, then the same pair at 36 px. The black SVGs use alpha only. The white versions simulate template tinting.
 
