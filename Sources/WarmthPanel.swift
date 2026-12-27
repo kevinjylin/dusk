@@ -44,6 +44,44 @@ final class LocationRequest: NSObject, ObservableObject, CLLocationManagerDelega
     }
 }
 
+struct DayGraph: View {
+    let schedule: Schedule
+    let minute: Double
+    var body: some View {
+        VStack(spacing: 6) {
+            Canvas { context, size in
+                let width = size.width, height = size.height
+                func point(_ m: Double) -> CGPoint {
+                    let t = (schedule.kelvin(m) - 1200) / 5300
+                    return CGPoint(x: width * m / 1440, y: 10 + (height - 20) * (1 - t))
+                }
+                var curve = Path()
+                curve.move(to: point(0))
+                for m in stride(from: 4.0, through: 1440, by: 4) { curve.addLine(to: point(m)) }
+                var fill = curve
+                fill.addLine(to: CGPoint(x: width, y: height))
+                fill.addLine(to: CGPoint(x: 0, y: height))
+                fill.closeSubpath()
+                context.fill(fill, with: .color(.primary.opacity(0.055)))
+                for m in [schedule.sunrise, schedule.sunset] {
+                    var guide = Path()
+                    guide.move(to: CGPoint(x: point(m).x, y: 0))
+                    guide.addLine(to: CGPoint(x: point(m).x, y: height))
+                    context.stroke(guide, with: .color(.secondary.opacity(0.45)), style: StrokeStyle(lineWidth: 1, dash: [3, 4]))
+                }
+                context.stroke(curve, with: .color(.secondary), lineWidth: 1.5)
+                let p = point(minute)
+                context.fill(Path(CGRect(x: p.x, y: p.y, width: 1, height: height - p.y)), with: .color(.secondary))
+                context.fill(Path(ellipseIn: CGRect(x: p.x - 4, y: p.y - 4, width: 8, height: 8)), with: .color(.primary))
+            }
+            .frame(height: 60)
+            HStack {
+                Text("12 AM"); Spacer(); Text("6 AM"); Spacer(); Text("Noon"); Spacer(); Text("6 PM"); Spacer(); Text("12 AM")
+            }.font(.caption).foregroundStyle(.secondary)
+        }
+    }
+}
+
 struct WarmthPanel: View {
     @ObservedObject var warmth: Warmth
     @StateObject private var locator = LocationRequest()
@@ -67,9 +105,22 @@ struct WarmthPanel: View {
 
     var body: some View {
         let s = warmth.schedule
+        let minute = warmth.preview ?? Warmth.minutes()
         Section {
             Toggle("Scheduled warmth", isOn: $warmth.enabled)
                 .disabled(warmth.fluxIsOpen || warmth.presetKelvin != nil)
+            VStack(spacing: 6) {
+                HStack {
+                    Text(warmth.preview == nil ? "Daily schedule" : "Preview").foregroundStyle(.secondary)
+                    Text(time(minute) + " · " + String(Int(s.kelvin(minute).rounded())) + " K")
+                        .monospacedDigit()
+                    Spacer()
+                    Button(warmth.preview == nil ? "Preview" : "Stop", systemImage: warmth.preview == nil ? "play.fill" : "stop.fill") {
+                        warmth.togglePreview()
+                    }.disabled(warmth.fluxIsOpen)
+                }
+                DayGraph(schedule: s, minute: minute)
+            }
         }
         Section {
             if warmth.fluxIsOpen {
