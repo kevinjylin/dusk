@@ -3,6 +3,7 @@ import ServiceManagement
 
 enum SettingsPage: String, CaseIterable {
     case general = "General", displays = "Displays", warmth = "Warmth", automation = "Automation", apps = "App Rules"
+    case presets = "Presets"
 
     var identifier: NSToolbarItem.Identifier { .init(rawValue) }
 
@@ -12,6 +13,7 @@ enum SettingsPage: String, CaseIterable {
         case .displays: "display"
         case .automation: "clock.arrow.circlepath"
         case .apps: "square.grid.2x2"
+        case .presets: "square.stack"
         case .general: "gearshape"
         }
     }
@@ -23,10 +25,25 @@ final class SettingsWindow: NSObject, NSWindowDelegate, NSToolbarDelegate, Obser
     @Published var page: SettingsPage = .warmth {
         didSet {
             window?.toolbar?.selectedItemIdentifier = page.identifier
+            fitPage()
         }
     }
     private(set) var window: NSWindow?
     private var cleanup: (() -> Void)?
+    private weak var presets: Presets?
+
+    // Keep the toolbar in place as the compact presets page grows.
+    private func fitPage() {
+        guard let window, let content = window.contentView else { return }
+        let count = presets?.items.count ?? 0
+        let limit = min(SettingsView.size.height, (window.screen?.visibleFrame.height ?? 740) - 120)
+        let height = page == .presets ? min(limit, count == 0 ? 104 : 156 + CGFloat(count) * 56) : limit
+        guard abs(content.frame.height - height) > 1 else { return }
+        var frame = window.frame
+        frame.origin.y += content.frame.height - height
+        frame.size.height += height - content.frame.height
+        window.setFrame(window.constrainFrameRect(frame, to: window.screen), display: true)
+    }
 
     func show(_ selection: SettingsPage?, app: App) {
         if let selection { page = selection }
@@ -50,7 +67,9 @@ final class SettingsWindow: NSObject, NSWindowDelegate, NSToolbarDelegate, Obser
             panel.center()
             panel.setFrameAutosaveName("DuskPreferences")
             panel.initialFirstResponder = host
+            presets = app.presets
             window = panel
+            fitPage()
             cleanup = { [weak app] in
                 app?.warmth.stopPreview()
             }
@@ -89,6 +108,7 @@ final class SettingsWindow: NSObject, NSWindowDelegate, NSToolbarDelegate, Obser
 
     func refresh() {
         if window != nil {
+            if page == .presets { fitPage() }
             objectWillChange.send()
         }
     }
@@ -137,6 +157,7 @@ struct SettingsView: View {
             case .displays: displayPage
             case .automation: automationPage
             case .apps: AppRulesPanel(automation: app.automation, warmth: app.warmth)
+            case .presets: PresetsPanel(presets: app.presets)
             case .general: generalPage
             }
         }
@@ -362,6 +383,29 @@ struct AppRulesPanel: View {
                             Button("Remove") { automation.settings.rules[id] = nil }
                         }
                     }.frame(width: 104)
+                }
+            }
+        }
+    }
+}
+
+struct PresetsPanel: View {
+    @ObservedObject var presets: Presets
+    var body: some View {
+        Section {
+            SettingRow("Display presets", "Save brightness, contrast, volume and warmth together.") {
+                Button("Save Current Settings…") { presets.save() }
+            }
+        }
+        if !presets.items.isEmpty {
+            Section("Saved") {
+                ForEach(presets.items) { item in
+                    SettingRow(item.name, "\(item.screens.count) display\(item.screens.count == 1 ? "" : "s")  ·  \(Int(item.kelvin)) K") {
+                        HStack {
+                            Button(presets.active == item.id ? "Restore" : "Apply") { presets.apply(item) }
+                            Button("Delete", role: .destructive) { presets.remove(item) }
+                        }
+                    }
                 }
             }
         }
