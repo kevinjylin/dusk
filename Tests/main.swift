@@ -113,12 +113,22 @@ let movie = Display.ColourTable.channel(ramp, scale: RGB.kelvin(4500).b, gain: 1
 precondition(movie == movie.sorted() && movie[0] == 0 && movie[32] > 0.12 && movie.last! < 0.95)
 let matrix = ScreenEffect.darkroomMatrix
 precondition(abs(matrix.prefix(5).reduce(0,+)) < 0.0001 && matrix[4] == 1 && matrix[5..<15].allSatisfy { $0 == 0 })
+var learned = LearningCurve()
+precondition(learned.predict(0.4) == 0.4)
+learned.learn(input: 0.4, output: 0.25)
+learned.learn(input: 0.4, output: 0.3)
+learned.learn(input: 0.6, output: 0.5)
+learned.learn(input: 0.8, output: -1)
+precondition(learned.points.count == 2 && learned.predict(0.4) == 0.3 && learned.predict(0.9) == 0.9)
+precondition(abs(learned.predict(0.5) - 0.4) < 1e-8)
+let savedCurve = try JSONDecoder().decode(LearningCurve.self, from: JSONEncoder().encode(learned))
+precondition(savedCurve.points.count == 2 && savedCurve.predict(0.4) == 0.3)
 var cal = Calendar(identifier: .gregorian)
 cal.timeZone = TimeZone(secondsFromGMT: 0)!
 let today = Date(timeIntervalSince1970: 0)
 precondition(Warmth.nextSunrise(after: today, calendar: cal) { _ in 420 } == today + 7 * 3600)
 precondition(Warmth.nextSunrise(after: today + 8 * 3600, calendar: cal) { $0 == today ? 420 : 419 } == today + 86400 + 419 * 60)
-print("Passed composed dimming, Movie, Darkroom, and sunrise checks")
+print("Passed composed dimming, Movie, Darkroom, adaptive learning and sunrise checks")
 
 // Optional live test. Touch only a neutral main display and restore its exact table
 // before evaluating assertions. No brightness, Night Shift or True Tone changes.

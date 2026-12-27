@@ -108,6 +108,9 @@ extension Automation {
                 select(mode, warmth: warmth)
             })
         }
+        menu.addItem(.separator())
+        menu.addItem(ActionItem("Learn My Brightness Adjustments", on: learning) { [self] in learning.toggle() })
+        menu.addItem(ActionItem("Reset Learned Brightness") { [self] in resetLearning() })
         let sync = menu.branch("Sync Source")
         for d in screens() {
             sync.addItem(ActionItem(d.name, on: source === d) { [self] in settings.source = d.identity })

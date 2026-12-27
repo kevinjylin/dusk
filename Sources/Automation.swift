@@ -105,7 +105,43 @@ final class Automation: ObservableObject {
     private var lastApp: String?
     private var manualUntil: [CGDirectDisplayID: TimeInterval] = [:]
 
+    var learning: Bool {
+        get { UserDefaults.standard.bool(forKey: "adaptiveLearning") }
+        set { UserDefaults.standard.set(newValue, forKey: "adaptiveLearning"); tick() }
+    }
+    private var curves = UserDefaults.standard.data(forKey: "learnedCurves").flatMap {
+        try? JSONDecoder().decode([String: LearningCurve].self, from: $0)
+    } ?? [:]
+    private var pendingSave: Timer?
+    private func curveID(_ d: Display) -> String { settings.mode.rawValue + "." + d.identity }
+    func resetLearning() {
+        curves.removeAll()
+        saveLearning()
+        tick()
+    }
+    private func saveLearning() {
+        pendingSave?.invalidate()
+        pendingSave = nil
+        UserDefaults.standard.set(try? JSONEncoder().encode(curves), forKey: "learnedCurves")
+    }
+
+
     func manualStep(_ display: Display) {
+        if learning, display.level > -1, !display.isFaceLit, !display.boosting,
+           (front?.bundleIdentifier ?? lastApp).flatMap({ settings.rules[$0] }) == nil {
+            var input: Double?
+            switch settings.mode {
+            case .sync:
+                if let ref = source, ref !== display, !ref.isBlackedOut, !ref.isFaceLit { input = max(Display.darkestLit, ref.level) }
+            case .sensor, .location: input = target()?.brightness
+            default: break
+            }
+            if let input {
+                curves[curveID(display), default: LearningCurve()].learn(input: input, output: display.level)
+                pendingSave?.invalidate()
+                pendingSave = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: false) { [weak self] _ in self?.saveLearning() }
+            }
+        }
         if settings.mode == .sync { manualUntil[display.id] = ProcessInfo.processInfo.systemUptime + 1 }
     }
 
@@ -191,6 +227,10 @@ final class Automation: ObservableObject {
                 let origin = saved[ObjectIdentifier(ref)] ?? (ref.level, ref.contrast)
                 base = LightRule(brightness: max(Display.darkestLit, origin.0), contrast: origin.1)
             }
+            if learning, var mapped = base, let curve = curves[curveID(d)] {
+                mapped.brightness = curve.predict(mapped.brightness)
+                base = mapped
+            }
             var old = saved[key] ?? (d.level, d.contrast)
             if old.1 == nil { old.1 = d.contrast }
             guard base != nil || rule != nil else {
@@ -229,6 +269,7 @@ final class Automation: ObservableObject {
         darkBefore = nil; lastDark = nil
     }
     func stop() {
+        if pendingSave != nil { saveLearning() }
         timer?.invalidate()
         restoreAppearance()
         for d in screens() {
