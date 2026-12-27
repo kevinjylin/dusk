@@ -3,7 +3,7 @@ import ServiceManagement
 
 enum SettingsPage: String, CaseIterable {
     case general = "General", displays = "Displays", warmth = "Warmth", automation = "Automation", apps = "App Rules"
-    case presets = "Presets"
+    case presets = "Presets", shortcuts = "Shortcuts"
 
     var identifier: NSToolbarItem.Identifier { .init(rawValue) }
 
@@ -14,6 +14,7 @@ enum SettingsPage: String, CaseIterable {
         case .automation: "clock.arrow.circlepath"
         case .apps: "square.grid.2x2"
         case .presets: "square.stack"
+        case .shortcuts: "keyboard"
         case .general: "gearshape"
         }
     }
@@ -72,6 +73,7 @@ final class SettingsWindow: NSObject, NSWindowDelegate, NSToolbarDelegate, Obser
             fitPage()
             cleanup = { [weak app] in
                 app?.warmth.stopPreview()
+                if app?.shortcuts.recording != nil { app?.shortcuts.cancel() }
             }
         }
         NSApp.activate(ignoringOtherApps: true)
@@ -158,6 +160,7 @@ struct SettingsView: View {
             case .automation: automationPage
             case .apps: AppRulesPanel(automation: app.automation, warmth: app.warmth)
             case .presets: PresetsPanel(presets: app.presets)
+            case .shortcuts: ShortcutPanel(shortcuts: app.shortcuts)
             case .general: generalPage
             }
         }
@@ -165,6 +168,7 @@ struct SettingsView: View {
         .id(navigation.page)
         .onChange(of: navigation.page) { _, _ in
             app.warmth.stopPreview()
+            if app.shortcuts.recording != nil { app.shortcuts.cancel() }
         }
     }
 }
@@ -207,6 +211,7 @@ extension SettingsView {
                 }
             }
             option("Global shortcuts", "Use Dusk shortcuts while other apps are active.", binding({ !Settings.shortcutsOff }, app.setShortcuts))
+            Button("Customize Shortcuts…") { navigation.page = .shortcuts }
         }
         Section("macOS") {
             option("Night Shift", binding({ Tint.nightShift }) { Tint.nightShift = $0 })

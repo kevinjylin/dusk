@@ -749,6 +749,9 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         options.addItem(ActionItem("Dusk Handles Brightness Keys", on: Settings.keysBelowZero) { [weak self] in
             self?.setBrightnessKeys(!Settings.keysBelowZero)
         })
+        options.addItem(ActionItem("Customize Shortcuts…") { [weak self] in
+            self?.showSettings(.shortcuts)
+        })
         let defaults = UserDefaults.standard
         options.addItem(ActionItem("Use Overlay Instead of Black-Point Dimming", on: defaults.bool(forKey: "overlayOnly")) { [weak self] in
             defaults.set(!defaults.bool(forKey: "overlayOnly"), forKey: "overlayOnly")
