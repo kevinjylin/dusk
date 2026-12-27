@@ -29,6 +29,7 @@ final class Display {
     private var yieldingColour = false
     private(set) var usingGammaDim = false
     private var shade: NSWindow?, black: NSWindow?, face: NSWindow?
+    private var contrastLayer: ScreenEffect?
     private var beforeFace: (level: Double, contrast: Double?)?
 
     init(id: CGDirectDisplayID, name: String, ddc: DDC?) {
@@ -161,6 +162,17 @@ final class Display {
     // MARK: Software dimming
 
     func applyDim() {
+        if dim == 0 || dim >= 1 || !UserDefaults.standard.bool(forKey: "subContrast") {
+            contrastLayer?.close(); contrastLayer = nil
+        } else {
+            if contrastLayer == nil {
+                let overlay = makeWindow(.clear, level: NSWindow.Level(NSWindow.Level.screenSaver.rawValue - 1))
+                contrastLayer = ScreenEffect(overlay)
+                if contrastLayer == nil { overlay.close() }
+            }
+            // The recovered strength, curve and width are 0.5, 1 and 1. Dusk uses a smooth middle peak.
+            contrastLayer?.update(gain: 1, contrast: 1 + 0.5 * sin(.pi * dim))
+        }
         dimRetry?.invalidate()
         if !renderColour() {
             // A key release may be the last display event for the rest of the night.
@@ -322,11 +334,13 @@ final class Display {
     /// Screens can move after sleep or a cable change.
     func reapply() {
         refreshCalibration()
+        contrastLayer?.close(); contrastLayer = nil
         if dim > 0 { applyDim() }
         if let frame = screen?.frame { [shade, face, black].forEach { $0?.setFrame(frame, display: true) } }
     }
 
     func reset() {
+        contrastLayer?.close(); contrastLayer = nil
         stopGlide()
         endBlackOut()
         endFaceLight()
