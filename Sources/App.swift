@@ -622,6 +622,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         let status = warmth.phase.rawValue
         menu.addItem(.sectionHeader(title: "Warmth · " + status))
+        if warmth.colourError && !warmth.fluxIsOpen { menu.addItem(.sectionHeader(title: "Color unavailable on a display")) }
         if warmth.fluxIsOpen, let flux = Warmth.fluxApp {
             menu.addItem(ActionItem("Switch From f.lux to Dusk") { flux.terminate() })   // Dusk takes over as soon as it quits
         } else {

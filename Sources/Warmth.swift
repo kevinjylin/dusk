@@ -62,12 +62,14 @@ final class Warmth: ObservableObject {
 
     var displays: () -> [Display] = { [] }
     @Published private(set) var pausedUntil: Date?
+    @Published private(set) var colourError = false
     private var deadline: Timer?
     private var observing = false
     var suspended: Bool { pausedUntil != nil }
     var running: Bool { enabled }
     var editable: Bool { enabled && !suspended && !fluxIsOpen }
     private var shown = 6500.0, goal = 6500.0, glide: Timer?, tick: Timer?
+    private var retryTimer: Timer?
     private var held: (phase: Schedule.Phase, kelvin: Double)?   // what the slider was left at, until the next phase
 
     var enabled: Bool {
@@ -183,14 +185,29 @@ final class Warmth: ObservableObject {
 
     func reapply() { if observing { update(gently: false) } }
 
-    private func apply() {
+    private func apply(attempt: Int = 0) {
+        retryTimer?.invalidate()
+        retryTimer = nil
         guard !fluxIsOpen else { return }
-        Display.setTint(shown < 6495 ? .kelvin(shown) : nil, on: displays())
+        let target: RGB? = shown < 6495 ? .kelvin(shown) : nil
+        let ok = Display.setTint(target, on: displays())
+        let failed = !ok
+        if colourError != failed { colourError = failed }
+        guard !ok,
+              glide == nil, attempt < 2 else { return }
+        // A new slider value or a handoff to f.lux supersedes this retry.
+        let timer = Timer(timeInterval: attempt == 0 ? 0.25 : 1, repeats: false) { [weak self] _ in
+            self?.apply(attempt: attempt + 1)
+        }
+        retryTimer = timer
+        RunLoop.main.add(timer, forMode: .common)
     }
     private func stopGlide() { glide?.invalidate(); glide = nil }
     private func standAside() {
         clearOverrides()
         deadline?.invalidate()
+        retryTimer?.invalidate()
+        retryTimer = nil
         stopGlide()
         tick?.invalidate()
         tick = nil
