@@ -1,5 +1,17 @@
 import AppKit
 
+enum Ambient {
+    private static let bezel = dlopen("/System/Library/PrivateFrameworks/BezelServices.framework/BezelServices", RTLD_LAZY)
+    static func lux() -> Double? {
+        guard let bezel, let symbol = dlsym(bezel, "ALCALSCopyALSServiceClient") else { return nil }
+        let copy = unsafeBitCast(symbol, to: (@convention(c) () -> Unmanaged<CFTypeRef>?).self)
+        guard let client = copy()?.takeRetainedValue(),
+              let event = IOHIDServiceClientCopyEvent(client, 12, 0, 0) else { return nil }
+        let value = IOHIDEventGetFloatValue(event, 12 << 16)
+        return value.isFinite && value >= 0 ? value : nil
+    }
+}
+
 struct LightRule: Codable, Equatable {
     var brightness: Double
     var contrast: Double?
@@ -10,11 +22,24 @@ struct LightRule: Codable, Equatable {
     }
 }
 
-enum LightMode: String, Codable, CaseIterable { case manual = "Manual", sync = "Sync" }
+enum LightMode: String, Codable, CaseIterable { case manual = "Manual", sync = "Sync", sensor = "Sensor" }
 
 struct LightSettings: Codable {
     var mode = LightMode.manual
     var source: String?
+    var sensorContrast = false
+    /// Lux to brightness percent. Round numbers, steeper in dim light because the eye responds to ratios.
+    static let defaultPoints = [0:20,10:30,50:40,100:50,250:60,500:80,1000:100]
+    var points = Self.defaultPoints
+    func sensor(_ lux: Double) -> Double {
+        let keys = points.keys.sorted()
+        guard let first = keys.first, let last = keys.last else { return 0.5 }
+        let a = keys.last { Double($0) <= lux } ?? first
+        let b = keys.first { Double($0) >= lux } ?? last
+        let t = a == b ? 0 : (lux - Double(a)) / Double(b - a)
+        return (Double(points[a]!) + t * Double(points[b]! - points[a]!)) / 100
+    }
+
 }
 
 extension Display {
@@ -31,6 +56,7 @@ final class Automation: ObservableObject {
     }
     var screens: () -> [Display] = { [] }
     private var timer: Timer?
+    private var samples: [Double] = []
     private var saved: [ObjectIdentifier: (Double, Double?)] = [:]
     private var manualUntil: [CGDirectDisplayID: TimeInterval] = [:]
 
@@ -42,6 +68,7 @@ final class Automation: ObservableObject {
         guard settings.mode == .sync, source?.id == id else { return }
         tick()
     }
+    private(set) var warning: String?
     var source: Display? {
         let list = screens()
         return list.first { $0.identity == settings.source } ?? list.first { CGDisplayIsBuiltin($0.id) != 0 } ?? list.first
@@ -50,6 +77,7 @@ final class Automation: ObservableObject {
     func refresh() {
         timer?.invalidate()
         timer = nil
+        samples.removeAll()
         topology()
         tick()
         if settings.mode != .manual || !saved.isEmpty {
@@ -62,15 +90,33 @@ final class Automation: ObservableObject {
         saved = saved.filter { key, _ in list.contains { ObjectIdentifier($0) == key } }
     }
 
+    private func target() -> LightRule? {
+        switch settings.mode {
+        case .manual, .sync: return nil
+        case .sensor:
+            guard !samples.isEmpty else { return nil }
+            return LightRule(brightness: settings.sensor(samples.reduce(0,+) / Double(samples.count)), contrast: settings.sensorContrast ? 0.2 : nil)
+        }
+    }
+
     func tick() {
         if settings.mode == .manual && saved.isEmpty {
             timer?.invalidate(); timer = nil
         }
+        warning = nil
+        if settings.mode == .sensor {
+            if let lux = Ambient.lux() {
+                samples.append(lux)
+                if samples.count > 15 { samples.removeFirst() }
+            } else { samples.removeAll(); warning = "Ambient sensor unavailable" }
+        }
+        let adaptive = target()
+        if settings.mode == .sensor && samples.isEmpty { return }
         let reference = settings.mode == .sync ? source : nil
         for d in screens() where !d.isBlackedOut && !d.isFaceLit && d.dim < 1 {
             if reference != nil, let deadline = manualUntil[d.id], deadline > ProcessInfo.processInfo.systemUptime { continue }
             let key = ObjectIdentifier(d)
-            var base: LightRule?
+            var base = adaptive
             if let ref = reference, ref !== d, !ref.isBlackedOut, !ref.isFaceLit {
                 let origin = saved[ObjectIdentifier(ref)] ?? (ref.level, ref.contrast)
                 base = LightRule(brightness: max(Display.darkestLit, origin.0), contrast: origin.1)

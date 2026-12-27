@@ -28,3 +28,6 @@ int DisplayServicesUnregisterForBrightnessChangeNotifications(CGDirectDisplayID 
 @interface CAFilter : NSObject
 + (id)filterWithType:(NSString *)type;
 @end
+
+CFTypeRef _Nullable IOHIDServiceClientCopyEvent(CFTypeRef _Nonnull client, int type, int options, int flags) CF_RETURNS_RETAINED;
+double IOHIDEventGetFloatValue(CFTypeRef _Nonnull event, int field);

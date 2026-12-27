@@ -28,11 +28,18 @@ precondition(first.tint == nil && first.baseline == nil && attempts == 4)
 precondition(first.apply(nil) { _ in fatalError("Redundant restore") })
 precondition(second.tint == warm && second.baseline != nil)
 print("Passed tint failure, restore failure, calibration and display isolation checks")
+if CommandLine.arguments.contains("--sensor") { print("Ambient lux:", Ambient.lux() as Any) }
 
-var prefs = LightSettings()
-prefs.mode = .sync
+let config = LightSettings()
+for (lux, value) in config.points { precondition(config.sensor(Double(lux)) == Double(value) / 100) }
+precondition(config.sensor(9999) == 1 && config.sensor(5) == 0.25)
+let curve = config.points.sorted { $0.key < $1.key }.map(\.value)
+precondition(curve == curve.sorted() && curve.allSatisfy { (0...100).contains($0) })
+var prefs = config
+prefs.mode = .sensor
 let decoded = try JSONDecoder().decode(LightSettings.self, from: JSONEncoder().encode(prefs))
-precondition(decoded.mode == .sync)
+precondition(decoded.mode == .sensor && decoded.points == config.points)
+print("Passed sensor and persistence checks")
 
 if CommandLine.arguments.contains("--offscreen") {
     let application = NSApplication.shared
