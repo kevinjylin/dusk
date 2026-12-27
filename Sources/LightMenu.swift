@@ -141,6 +141,8 @@ extension Automation {
             child.addItem(ActionItem("Offset…", on: rule?.relative == true) { [self] in editRule(id, relative: true) })
             if rule != nil { child.addItem(ActionItem("Remove") { [self] in settings.rules[id] = nil }) }
         }
+        menu.addItem(.separator())
+        menu.addItem(ActionItem("Auto BlackOut Built-in Display", on: settings.autoBlack) { [self] in settings.autoBlack.toggle() })
     }
 
     private func coordinates(_ warmth: Warmth) {

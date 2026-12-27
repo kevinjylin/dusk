@@ -53,6 +53,7 @@ struct LightSettings: Codable {
     var source: String?
     var clock: [ClockPoint] = []
     var rules: [String: LightRule] = [:]
+    var autoBlack = false
     var sensorContrast = false
     /// Lux to brightness percent. Round numbers, steeper in dim light because the eye responds to ratios.
     static let defaultPoints = [0:20,10:30,50:40,100:50,250:60,500:80,1000:100]
@@ -90,6 +91,7 @@ final class Automation: ObservableObject {
     @Published var settings = UserDefaults.standard.data(forKey: key).flatMap { try? JSONDecoder().decode(LightSettings.self, from: $0) } ?? LightSettings() {
         didSet {
             UserDefaults.standard.set(try? JSONEncoder().encode(settings), forKey: Self.key)
+            if oldValue.autoBlack != settings.autoBlack { topology(force: true) }
             refresh()
         }
     }
@@ -97,6 +99,8 @@ final class Automation: ObservableObject {
     private var timer: Timer?
     private var samples: [Double] = []
     private var saved: [ObjectIdentifier: (Double, Double?)] = [:]
+    private weak var automaticBlack: Display?
+    private var connected = Set<CGDirectDisplayID>()
     private var lastApp: String?
     private var manualUntil: [CGDirectDisplayID: TimeInterval] = [:]
 
@@ -122,7 +126,7 @@ final class Automation: ObservableObject {
         timer?.invalidate()
         timer = nil
         samples.removeAll()
-        topology()
+        topology(force: automaticBlack == nil && connected.isEmpty)
         tick()
         if settings.mode != .manual || !settings.rules.isEmpty || !saved.isEmpty {
             let seconds: Double = settings.mode == .clock && settings.rules.isEmpty ? 5 : 1
@@ -130,9 +134,18 @@ final class Automation: ObservableObject {
         }
     }
 
-    func topology() {
-        let list = screens()
+    func topology(force: Bool = false) {
+        let list = screens(), ids = Set(list.map(\.id))
         saved = saved.filter { key, _ in list.contains { ObjectIdentifier($0) == key } }
+        let external = list.contains { CGDisplayIsBuiltin($0.id) == 0 && CGDisplayIsInMirrorSet($0.id) == 0 && !$0.isBlackedOut && $0.dim < 1 }
+        if !settings.autoBlack || !external {
+            automaticBlack?.endBlackOut()
+            automaticBlack = nil
+        } else if force || ids != connected, let built = list.first(where: { CGDisplayIsBuiltin($0.id) != 0 }), !built.isBlackedOut, !built.isFaceLit {
+            built.toggleBlackOut()
+            automaticBlack = built
+        }
+        connected = ids
     }
 
     private func target() -> LightRule? {
