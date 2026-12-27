@@ -671,8 +671,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 controls.addItem(ActionItem("Pause Until Sunrise") { [weak self] in self?.warmth.pauseUntilSunrise() })
             }
             if controls.numberOfItems > 0 { controls.addItem(.separator()) }
-            for mode in [Warmth.Effect.movie] {
-                controls.addItem(ActionItem("Movie Mode · 2½ Hours", on: warmth.effect == mode) { [weak self] in self?.warmth.toggle(mode) })
+            for mode in [Warmth.Effect.movie, .darkroom] {
+                controls.addItem(ActionItem(mode == .movie ? "Movie Mode · 2½ Hours" : "Darkroom Mode", on: warmth.effect == mode) { [weak self] in self?.warmth.toggle(mode) })
             }
         }
         let warmthItem = NSMenuItem(title: controls.title, action: nil, keyEquivalent: "")

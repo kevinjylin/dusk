@@ -28,6 +28,7 @@ final class Display {
     private var dimRetry: Timer?
     private var warmth: RGB?
     private var movie = false, yieldingColour = false
+    private var darkroom: ScreenEffect?
     private(set) var usingGammaDim = false
     private var shade: NSWindow?, black: NSWindow?, face: NSWindow?
     private var keyboard: KeyboardLight?
@@ -262,12 +263,22 @@ final class Display {
     }
 
     @discardableResult
-    static func setTint(_ tint: RGB?, on displays: [Display], movie: Bool = false) -> Bool {
+    static func setTint(_ tint: RGB?, on displays: [Display], movie: Bool = false,
+                        darkroom: Bool = false) -> Bool {
         var success = true
         for d in displays {
             d.yieldingColour = false
             d.warmth = tint
             d.movie = movie
+            if !darkroom {
+                d.darkroom?.close()
+                d.darkroom = nil
+            } else if d.darkroom == nil {
+                let window = d.makeWindow(.clear, level: NSWindow.Level(NSWindow.Level.screenSaver.rawValue - 1))
+                d.darkroom = ScreenEffect(window, edr: false)
+                if let effect = d.darkroom { effect.setMatrix(ScreenEffect.darkroomMatrix) }
+                else { window.close(); success = false }
+            }
             if !d.renderColour() { success = false }
         }
         return success
@@ -278,6 +289,8 @@ final class Display {
         colour = ColourTable()
         warmth = nil
         movie = false
+        darkroom?.close()
+        darkroom = nil
         _ = renderColour()
     }
 
@@ -417,6 +430,7 @@ final class Display {
     /// Screens can move after sleep or a cable change.
     func reapply() {
         refreshCalibration()
+        darkroom?.close(); darkroom = nil
         contrastLayer?.close(); contrastLayer = nil
         if dim > 0 { applyDim() }
         if let frame = screen?.frame { [shade, face, black].forEach { $0?.setFrame(frame, display: true) } }

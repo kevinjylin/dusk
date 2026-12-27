@@ -54,6 +54,9 @@ final class ScreenEffect {
         setMatrix([v,0,0,0,b, 0,v,0,0,b, 0,0,v,0,b, 0,0,0,1,0])
     }
 
+    // Invert luminance before dropping green and blue so text in either colour stays legible.
+    static let darkroomMatrix: [Float] = [-0.213,-0.715,-0.072,0,1, 0,0,0,0,0, 0,0,0,0,0, 0,0,0,1,0]
+
     func setMatrix(_ matrix: [Float]) {
         let value = matrix.withUnsafeBytes { NSValue(bytes: $0.baseAddress!, objCType: "{CAColorMatrix=ffffffffffffffffffff}") }
         CATransaction.begin()

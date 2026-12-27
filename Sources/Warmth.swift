@@ -61,14 +61,14 @@ final class Warmth: ObservableObject {
     private static let flux = "org.herf.Flux", d = UserDefaults.standard
 
     var displays: () -> [Display] = { [] }
-    enum Effect: String { case movie = "Movie" }
+    enum Effect: String { case movie = "Movie", darkroom = "Darkroom" }
     @Published private(set) var effect: Effect?
     @Published private(set) var pausedUntil: Date?
     @Published private(set) var colourError = false
     private var movieEnd: Date?
     private var deadline: Timer?
     private var observing = false
-    private var outputMovie = false
+    private var outputMovie = false, outputDarkroom = false
     var suspended: Bool { pausedUntil != nil }
     var running: Bool { enabled || effect != nil }
     var editable: Bool { enabled && !suspended && effect == nil && !fluxIsOpen }
@@ -214,10 +214,11 @@ final class Warmth: ObservableObject {
         if held?.phase != s.phase(now) { held = nil }
         let active = running && !suspended
         outputMovie = active && effect == .movie
-        if !active { goal = 6500 }
+        outputDarkroom = active && effect == .darkroom
+        if !active || outputDarkroom { goal = 6500 }
         else if outputMovie { goal = 4500 }
         else { goal = held?.kelvin ?? s.kelvin(now) }
-        if !gently || outputMovie {
+        if !gently || outputDarkroom || outputMovie {
             stopGlide(); shown = goal; return apply()
         }
         if abs(1e6 / goal - 1e6 / shown) <= 0.05 {
@@ -240,7 +241,7 @@ final class Warmth: ObservableObject {
         retryTimer = nil
         guard !fluxIsOpen else { return }
         let target: RGB? = shown < 6495 ? .kelvin(shown) : nil
-        let ok = Display.setTint(target, on: displays(), movie: outputMovie)
+        let ok = Display.setTint(target, on: displays(), movie: outputMovie, darkroom: outputDarkroom)
         let failed = !ok
         if colourError != failed { colourError = failed }
         guard !ok,
