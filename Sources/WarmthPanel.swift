@@ -175,5 +175,22 @@ struct WarmthPanel: View {
                     .font(.callout).foregroundStyle(.secondary)
             }
         }.onDisappear { locator.finish("") }
+        Section {
+            Toggle("Pause in full-screen apps", isOn: $warmth.skipFullscreen)
+            Toggle("Dim when warmth is paused or off", isOn: $warmth.dimOnPause)
+            HStack {
+                Button("Movie Mode", systemImage: "film") { warmth.toggle(.movie) }
+                Button("Darkroom", systemImage: "moon") { warmth.toggle(.darkroom) }
+                Spacer()
+                if let effect = warmth.effect { Button("End " + effect.rawValue) { warmth.toggle(effect) } }
+                else if warmth.pausedUntil != nil { Button("Resume") { warmth.pause(until: nil) } }
+                else if warmth.running {
+                    Menu("Pause Warmth") {
+                        Button("For an Hour") { warmth.pause(until: Date() + 3600) }
+                        Button("Until Sunrise") { warmth.pauseUntilSunrise() }
+                    }.fixedSize()
+                }
+            }.disabled(warmth.fluxIsOpen)
+        }
     }
 }
