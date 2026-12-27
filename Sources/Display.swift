@@ -232,7 +232,7 @@ final class Display {
         endBlackOut()
         beforeFace = (level, contrast)
         level = 1
-        setContrast(1)
+        if contrast != nil { setContrast(0.9) }
         face = makeWindow(NSColor(srgbRed: 1, green: 0.93, blue: 0.82, alpha: 1), level: .screenSaver, alpha: 0.8)
     }
 
