@@ -477,7 +477,9 @@ final class ActionItem: NSMenuItem {
 
 final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let status = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-    private let hotKeys = HotKeys(), brightnessKeys = BrightnessKeys(), hud = HUD(), warmth = Warmth()
+    private let hotKeys = HotKeys()
+    private let brightnessKeys = BrightnessKeys(), hud = HUD()
+    let warmth = Warmth()
     private(set) var displays: [Display] = []
 
     func applicationDidFinishLaunching(_ note: Notification) {
@@ -599,7 +601,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         syncBrightnessKeys()
         menu.removeAllItems()
         if Settings.keysBelowZero, !brightnessKeys.isRunning {
-            menu.addItem(ActionItem("⚠︎ Allow Brightness Keys in Settings…") {
+            menu.addItem(ActionItem("Allow Brightness Keys in Settings…") {
                 NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!)
             })
             menu.addItem(.separator())
@@ -654,6 +656,9 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let item = NSMenuItem(title: "Options", action: nil, keyEquivalent: "")
         item.submenu = options
         menu.addItem(item)
-        menu.addItem(ActionItem("Quit Dusk") { NSApp.terminate(nil) })
+        menu.addItem(.separator())
+        let quit = ActionItem("Quit Dusk") { NSApp.terminate(nil) }
+        quit.keyEquivalent = "q"
+        menu.addItem(quit)
     }
 }
