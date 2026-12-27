@@ -36,6 +36,7 @@ func runChecks() -> Int32 {
 
     for d in Display.discover(reusing: []) {
         print("--", d.name, d.backlight, "level", percent(d.level))
+        if Warmth.fluxApp != nil { d.forgetTint() }
         let start = d.level
         guard case .native = d.backlight else { continue }
         d.level = 0.1; settle()
@@ -70,8 +71,16 @@ func runChecks() -> Int32 {
         } else { print("skip warmth on screen: f.lux owns the colour table") }
 
         let none = windows()
-        d.level = -0.5; settle(5); check("overlay dim holds for 5s", windows() == none + 1 && d.level == -0.5)
-        d.level = 0.1; settle(0.2); check("overlay removed", windows() == none)
+        let red = Display.gamma(d.id)?.r.last ?? 0
+        d.level = -0.5; settle(5)
+        if d.usingGammaDim {
+            let expected = red * Float(1 - 0.5 * Display.deepestDim)
+            check("table dim holds for 5s", abs((Display.gamma(d.id)?.r.last ?? 0) - expected) < 0.01 && d.level == -0.5)
+        } else {
+            check("fallback overlay holds for 5s", windows() >= none + 1 && d.level == -0.5)
+        }
+        d.level = 0.1; settle(0.2)
+        check("dimming removed", windows() == none && !d.usingGammaDim && abs((Display.gamma(d.id)?.r.last ?? 0) - red) < 0.01)
 
         d.toggleBlackOut(); settle(0.5); check("BlackOut on, backlight off", raw() == 0 && d.isBlackedOut && windows() == none + 1)
         d.toggleBlackOut(); settle(0.5); check("BlackOut restores", windows() == none && abs(d.level - 0.1) < 0.02, percent(d.level))

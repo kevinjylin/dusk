@@ -646,6 +646,11 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             if Settings.keysBelowZero { AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary) }
             self?.syncBrightnessKeys()
         })
+        let defaults = UserDefaults.standard
+        options.addItem(ActionItem("Use Overlay Instead of Black-Point Dimming", on: defaults.bool(forKey: "overlayOnly")) { [weak self] in
+            defaults.set(!defaults.bool(forKey: "overlayOnly"), forKey: "overlayOnly")
+            self?.displays.forEach { $0.applyDim() }
+        })
         let wake = NSMenu(), wakeItem = NSMenuItem(title: "Wake Time", action: nil, keyEquivalent: "")
         for half in 8...24 {
             let m = Double(half * 30), h = half / 2

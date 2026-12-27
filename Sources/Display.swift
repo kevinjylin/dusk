@@ -24,8 +24,10 @@ final class Display {
     private var ddcBrightness = 0.5
     private var restoreLevel: Double?
     private var colour = ColourTable()
+    private var dimRetry: Timer?
     private var warmth: RGB?
     private var yieldingColour = false
+    private(set) var usingGammaDim = false
     private var shade: NSWindow?, black: NSWindow?, face: NSWindow?
     private var beforeFace: (level: Double, contrast: Double?)?
 
@@ -159,11 +161,24 @@ final class Display {
     // MARK: Software dimming
 
     func applyDim() {
-        guard dim > 0 else { return close(&shade) }
+        dimRetry?.invalidate()
+        if !renderColour() {
+            // A key release may be the last display event for the rest of the night.
+            // Retry even if the warmth scheduler is disabled.
+            dimRetry = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: false) { [weak self] _ in
+                _ = self?.renderColour()
+            }
+        }
+    }
+
+    private func updateShade() {
+        // If a later dim step failed, account for the gain already applied.
+        let amount = max(0, 1 - Double(Float(1 - dim * Self.deepestDim) / colour.gain))
+        guard amount > 0 || dim >= 1 else { return close(&shade) }
         let w = shade ?? makeWindow(.black, level: .screenSaver, alpha: 0)
         shade = w
         // Screens whose backlight cannot be switched off get a black picture instead.
-        if dim >= 1, case .native = backlight { w.alphaValue = Self.deepestDim } else { w.alphaValue = dim >= 1 ? 1 : dim * Self.deepestDim }
+        if dim >= 1, case .native = backlight { w.alphaValue = Self.deepestDim } else { w.alphaValue = dim >= 1 ? 1 : amount }
         // While off, a click brings the picture back, in case the keys are not available.
         if dim >= 1, w.ignoresMouseEvents {
             w.contentView = ClickView { [weak self] in self?.level = Self.darkestLit }
@@ -178,26 +193,43 @@ final class Display {
         var baseline: Channels?
         private(set) var tint: RGB?
 
+        private(set) var gain: Float = 1
 
-        mutating func apply(_ target: RGB?, write: (Channels) -> CGError) -> Bool {
-            guard target != tint else { return true }
+        /// Scale the calibrated endpoints toward black.
+        static func channel(_ values: [Float], scale: Float, gain: Float) -> [Float] {
+            values.map { $0 * gain * scale }
+        }
+
+        mutating func apply(_ target: RGB?, gain: Float = 1,
+                            write: (Channels) -> CGError) -> Bool {
+            guard target != tint || gain != self.gain else { return true }
             guard let b = baseline else { return false }
             let t = target ?? RGB(r: 1, g: 1, b: 1)
-            let table: Channels = (b.r.map { $0 * t.r }, b.g.map { $0 * t.g }, b.b.map { $0 * t.b })
+            let table: Channels = (Self.channel(b.r, scale: t.r, gain: gain),
+                                   Self.channel(b.g, scale: t.g, gain: gain),
+                                   Self.channel(b.b, scale: t.b, gain: gain))
             guard write(table) == .success else { return false }
             tint = target
-            if target == nil { baseline = nil }
+            self.gain = gain
+            if target == nil && gain == 1 { baseline = nil }
             return true
         }
     }
 
     private func renderColour() -> Bool {
-        guard !yieldingColour else { return true }
-        if colour.baseline == nil && warmth != nil { colour.baseline = Self.gamma(id) }
+        defer { updateShade() }
+        guard !yieldingColour else { usingGammaDim = false; return true }
+        let useTable = dim > 0 && dim < 1 && !UserDefaults.standard.bool(forKey: "overlayOnly")
+        let gain = useTable ? Float(1 - dim * Self.deepestDim) : 1
+        if colour.baseline == nil && (warmth != nil || useTable) {
+            colour.baseline = Self.gamma(id)
+        }
         let screenID = id
-        return colour.apply(warmth) { table in
+        let ok = colour.apply(warmth, gain: gain) { table in
             CGSetDisplayTransferByTable(screenID, UInt32(table.r.count), table.r, table.g, table.b)
         }
+        usingGammaDim = colour.gain < 1
+        return ok
     }
 
     @discardableResult
@@ -283,6 +315,7 @@ final class Display {
         endBlackOut()
         endFaceLight()
         dim = 0
+        dimRetry?.invalidate()
         close(&shade)
         if !yieldingColour { Self.setTint(nil, on: [self]) }
     }
