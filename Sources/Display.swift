@@ -19,7 +19,8 @@ final class Display {
     static var dimmingChanged: () -> Void = {}
     /// Called on the main thread whenever a built-in backlight changes, whoever changed it.
     static var backlightChanged: (CGDirectDisplayID) -> Void = { _ in }
-    private(set) var isBlackedOut = false
+    static var blackOutChanged: () -> Void = {}
+    private(set) var isBlackedOut = false { didSet { Self.blackOutChanged() } }
 
     private var ddcBrightness = 0.5
     private var restoreLevel: Double?

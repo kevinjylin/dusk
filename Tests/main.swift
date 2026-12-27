@@ -69,7 +69,11 @@ var prefs = config
 prefs.clock = points; prefs.rules["test"] = offset; prefs.mode = .clock
 let decoded = try JSONDecoder().decode(LightSettings.self, from: JSONEncoder().encode(prefs))
 precondition(decoded.clock.count == 2 && decoded.rules == prefs.rules && decoded.points == config.points)
-print("Passed sensor, solar, schedule, preset and persistence checks")
+var sequence = CommandSequence()
+for i in 0..<7 { precondition(!sequence.press(at: Double(i) * 0.1)) }
+precondition(!sequence.press(at: 2))
+for i in 1...7 { precondition(sequence.press(at: 2 + Double(i) * 0.1) == (i == 7)) }
+print("Passed sensor, solar, schedule, preset, persistence and recovery checks")
 
 if CommandLine.arguments.contains("--offscreen") {
     let application = NSApplication.shared

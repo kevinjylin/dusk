@@ -39,3 +39,15 @@ final class ScreenEffect {
     }
     func close() { window.close() }
 }
+
+struct CommandSequence {
+    private var count = 0
+    private var last = -10.0
+    mutating func press(at time: Double) -> Bool {
+        count = time - last <= 0.75 ? count + 1 : 1
+        last = time
+        if count < 8 { return false }
+        count = 0
+        return true
+    }
+}

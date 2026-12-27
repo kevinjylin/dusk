@@ -481,6 +481,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let brightnessKeys = BrightnessKeys(), hud = HUD()
     let warmth = Warmth()
     let automation = Automation()
+    private var recovery = CommandSequence()
+    private var commandMonitor: Any?
     private(set) var displays: [Display] = []
 
     func applicationDidFinishLaunching(_ note: Notification) {
@@ -499,6 +501,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         warmth.locationChanged = { [weak self] in self?.automation.tick() }
         warmth.start()
         automation.screens = { [weak self] in self?.displays ?? [] }
+        Display.blackOutChanged = { [weak self] in self?.monitorRecovery() }
         automation.refresh()
         let center = NotificationCenter.default, workspace = NSWorkspace.shared.notificationCenter
         center.addObserver(self, selector: #selector(displaysChanged), name: NSApplication.didChangeScreenParametersNotification, object: nil)
@@ -513,6 +516,17 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         brightnessKeys.volume = { [weak self] in self?.hud.makeWay() }
         syncBrightnessKeys()
         DispatchQueue.main.async { [hud] in hud.prepare() }
+    }
+
+    private func monitorRecovery() {
+        if let commandMonitor { NSEvent.removeMonitor(commandMonitor); self.commandMonitor = nil }
+        recovery = CommandSequence()
+        guard displays.contains(where: \.isBlackedOut) else { return }
+        commandMonitor = NSEvent.addGlobalMonitorForEvents(matching: .flagsChanged) { [weak self] event in
+            guard let self, [54,55].contains(event.keyCode), event.modifierFlags.contains(.command),
+                  self.recovery.press(at: event.timestamp) else { return }
+            self.displays.filter(\.isBlackedOut).forEach { $0.endBlackOut() }
+        }
     }
 
     private func updateIcon() {
