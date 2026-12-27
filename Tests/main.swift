@@ -45,8 +45,15 @@ precondition(combined.apply(nil) {
     precondition($0.g == baseline.g)
     return .success
 })
-print("Passed composed dimming checks")
+var cal = Calendar(identifier: .gregorian)
+cal.timeZone = TimeZone(secondsFromGMT: 0)!
+let today = Date(timeIntervalSince1970: 0)
+precondition(Warmth.nextSunrise(after: today, calendar: cal) { _ in 420 } == today + 7 * 3600)
+precondition(Warmth.nextSunrise(after: today + 8 * 3600, calendar: cal) { $0 == today ? 420 : 419 } == today + 86400 + 419 * 60)
+print("Passed composed dimming and sunrise checks")
 
+// Optional live test. Touch only a neutral main display and restore its exact table
+// before evaluating assertions. No brightness, Night Shift or True Tone changes.
 if CommandLine.arguments.contains("--gamma") {
     let id = CGMainDisplayID()
     guard Warmth.fluxApp == nil, let base = Display.gamma(id),

@@ -111,8 +111,8 @@ final class Warmth: ObservableObject {
         if let l = (old("location") as? String)?.split(separator: ",").compactMap({ Double($0.trimmingCharacters(in: .whitespaces)) }), l.count == 2 { Self.d.set(l, forKey: "location") }
     }
 
-    var schedule: Schedule {
-        let date = Date()
+    var schedule: Schedule { schedule(on: Date()) }
+    private func schedule(on date: Date) -> Schedule {
         var s = Schedule()
         s.wake = wake
         for p in s.temperatures.keys { if let t = Self.d.object(forKey: "temp." + p.rawValue) as? Double { s.temperatures[p] = min(Self.range.upperBound, max(Self.range.lowerBound, t)) } }
@@ -136,10 +136,26 @@ final class Warmth: ObservableObject {
         update(gently: false)
     }
 
+    static func nextSunrise(after now: Date, calendar: Calendar = .current, rise: (Date) -> Double) -> Date {
+        let today = calendar.startOfDay(for: now)
+        for offset in 0...2 {
+            guard let day = calendar.date(byAdding: .day, value: offset, to: today) else { continue }
+            let minute = Int(rise(day).rounded())
+            guard (0..<1440).contains(minute) else { continue }
+            let local = calendar.date(bySettingHour: minute / 60, minute: minute % 60, second: 0, of: day)
+            if let date = local, date > now { return date }
+        }
+        return now.addingTimeInterval(86400)
+    }
+
     func pause(until date: Date?) {
         clearOverrides()
         pausedUntil = date
         update()
+    }
+
+    func pauseUntilSunrise() {
+        pause(until: Self.nextSunrise(after: Date()) { self.schedule(on: $0).sunrise })
     }
 
     private func clearOverrides() {

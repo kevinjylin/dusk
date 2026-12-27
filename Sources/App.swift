@@ -635,6 +635,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 menu.addItem(ActionItem("Resume Warmth (paused until " + end.formatted(date: .omitted, time: .shortened) + ")") { [weak self] in self?.warmth.pause(until: nil) })
             } else if warmth.enabled {
                 controls.addItem(ActionItem("Pause for an Hour") { [weak self] in self?.warmth.pause(until: Date() + 3600) })
+                controls.addItem(ActionItem("Pause Until Sunrise") { [weak self] in self?.warmth.pauseUntilSunrise() })
             }
         }
         let warmthItem = NSMenuItem(title: controls.title, action: nil, keyEquivalent: "")
