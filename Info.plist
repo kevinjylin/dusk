@@ -11,5 +11,7 @@
 <key>CFBundleVersion</key><string>2</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>NSAppleEventsUsageDescription</key><string>Auto Dark uses System Events to change the Mac appearance as room lighting changes.</string>
+<key>NSLocationUsageDescription</key><string>Dusk uses your location to calculate sunrise and sunset for brightness and warmth.</string>
+<key>NSLocationWhenInUseUsageDescription</key><string>Dusk uses your location to calculate sunrise and sunset for brightness and warmth.</string>
 <key>LSUIElement</key><true/>
 </dict></plist>

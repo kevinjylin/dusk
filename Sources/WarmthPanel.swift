@@ -1,7 +1,52 @@
 import SwiftUI
+import CoreLocation
+
+final class LocationRequest: NSObject, ObservableObject, CLLocationManagerDelegate {
+    @Published private(set) var message = ""
+    private var manager: CLLocationManager?
+    private var completion: (([Double]) -> Void)?
+
+    func locate(_ completion: @escaping ([Double]) -> Void) {
+        let manager = CLLocationManager()
+        self.manager = manager
+        self.completion = completion
+        message = "Finding your location…"
+        manager.delegate = self
+        manager.desiredAccuracy = kCLLocationAccuracyThreeKilometers
+        if manager.authorizationStatus == .notDetermined { manager.requestWhenInUseAuthorization() }
+        else { locationManagerDidChangeAuthorization(manager) }
+    }
+
+    func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
+        guard manager === self.manager else { return }
+        switch manager.authorizationStatus {
+        case .authorizedAlways, .authorizedWhenInUse: manager.requestLocation()
+        case .restricted, .denied: finish("Location access is off. Enter coordinates manually.")
+        default: break
+        }
+    }
+
+    func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
+        guard manager === self.manager, let c = locations.last?.coordinate else { return }
+        completion?([c.latitude, c.longitude])
+        finish("")
+    }
+
+    func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
+        if manager === self.manager { finish("Location unavailable. Enter coordinates manually.") }
+    }
+
+    func finish(_ status: String) {
+        manager?.delegate = nil
+        manager = nil
+        completion = nil
+        message = status
+    }
+}
 
 struct WarmthPanel: View {
     @ObservedObject var warmth: Warmth
+    @StateObject private var locator = LocationRequest()
     @State private var latitude = ""
     @State private var longitude = ""
     @State private var editing = false
@@ -65,17 +110,19 @@ struct WarmthPanel: View {
                             Button("Cancel") { editing = false }.keyboardShortcut(.cancelAction)
                             Spacer()
                             Button("Apply") {
+                                locator.finish("")
                                 warmth.setLocation(coordinates)
                                 editing = false
                             }.disabled(coordinates == nil).keyboardShortcut(.defaultAction)
                         }
                     }.padding().frame(width: 300)
                 }
+                Button("Use My Location") { locator.locate { warmth.setLocation($0) } }
             }
-            if warmth.location == nil {
-                Text("Using default sun times. Set a location for local sunrise and sunset.")
+            if !locator.message.isEmpty || warmth.location == nil {
+                Text(locator.message.isEmpty ? "Using default sun times. Set a location for local sunrise and sunset." : locator.message)
                     .font(.callout).foregroundStyle(.secondary)
             }
-        }
+        }.onDisappear { locator.finish("") }
     }
 }
