@@ -112,12 +112,14 @@ final class Warmth: ObservableObject {
     }
 
     var schedule: Schedule {
+        let date = Date()
         var s = Schedule()
         s.wake = wake
         for p in s.temperatures.keys { if let t = Self.d.object(forKey: "temp." + p.rawValue) as? Double { s.temperatures[p] = min(Self.range.upperBound, max(Self.range.lowerBound, t)) } }
         if let l = Self.d.array(forKey: "location") as? [Double], l.count == 2 {
-            let day = Calendar.current.ordinality(of: .day, in: .year, for: Date()) ?? 1
-            (s.sunrise, s.sunset) = Schedule.sun(latitude: l[0], longitude: l[1], dayOfYear: day, utcOffset: Double(TimeZone.current.secondsFromGMT()) / 60)
+            let day = Calendar.current.ordinality(of: .day, in: .year, for: date) ?? 1
+            let noon = Calendar.current.date(bySettingHour: 12, minute: 0, second: 0, of: date) ?? date
+            (s.sunrise, s.sunset) = Schedule.sun(latitude: l[0], longitude: l[1], dayOfYear: day, utcOffset: Double(TimeZone.current.secondsFromGMT(for: noon)) / 60)
         }
         return s
     }
