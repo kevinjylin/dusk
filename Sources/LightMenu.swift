@@ -38,10 +38,10 @@ extension Automation {
         }
     }
 
-    static func parseRule(_ b: String, _ c: String) -> LightRule? {
-        let range = 0.0...100.0
+    static func parseRule(_ b: String, _ c: String, relative: Bool) -> LightRule? {
+        let range = (relative ? -100.0 : 0.0)...100.0
         guard let value = Double(b), range.contains(value), c.isEmpty || Double(c).map(range.contains) == true else { return nil }
-        return LightRule(brightness: value / 100, contrast: Double(c).map { $0 / 100 })
+        return LightRule(brightness: value / 100, contrast: Double(c).map { $0 / 100 }, relative: relative)
     }
 
     func editClock(_ old: ClockPoint?) {
@@ -55,7 +55,7 @@ extension Automation {
         ]) { fields in
             let bits = fields[0].split(separator: ":", omittingEmptySubsequences: false)
             guard bits.count == 2, let h = Int(bits[0]), let m = Int(bits[1]), (0..<24).contains(h), (0..<60).contains(m),
-                  let rule = Self.parseRule(fields[1], fields[2]),
+                  let rule = Self.parseRule(fields[1], fields[2], relative: false),
                   let ramp = Int(fields[3]), [0,5,30].contains(ramp),
                   let hold = Int(fields[4]), [0,30,60,120,240].contains(hold) else { return false }
             let minute = h * 60 + m
@@ -63,6 +63,21 @@ extension Automation {
             guard !list.contains(where: { $0.minute == minute }) else { return false }
             list.append(ClockPoint(minute: minute, value: rule, ramp: ramp, hold: hold))
             settings.clock = list.sorted { $0.minute < $1.minute }
+            return true
+        }
+    }
+
+    func editRule(_ id: String, relative: Bool) {
+        let current = settings.rules[id]
+        let range = relative ? "−100…100" : "0…100"
+        let b = current?.relative == relative ? current?.brightness : nil
+        let c = current?.relative == relative ? current?.contrast : nil
+        form((relative ? "Offset · " : "Fixed · ") + id, [
+            ("Brightness (" + range + ")", String(Int(((b ?? (relative ? 0 : 0.5)) * 100).rounded()))),
+            ("Contrast (optional, " + range + ")", c.map { String(Int(($0 * 100).rounded())) } ?? "")
+        ]) { fields in
+            guard let rule = Self.parseRule(fields[0], fields[1], relative: relative) else { return false }
+            settings.rules[id] = rule
             return true
         }
     }
@@ -115,6 +130,17 @@ extension Automation {
         } else { sensor.addItem(.sectionHeader(title: "Sensor unavailable")) }
         sensor.addItem(ActionItem("Use 20% Contrast in Sensor Mode", on: settings.sensorContrast) { [self] in settings.sensorContrast.toggle() })
         sensor.addItem(ActionItem("Reset Sensor Curve") { [self] in settings.points = LightSettings.defaultPoints })
+        let presets = menu.branch("App Presets")
+        let apps = NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular }
+        let ids = Set(apps.compactMap(\.bundleIdentifier)).union(settings.rules.keys)
+        for id in ids.sorted() {
+            let app = apps.first { $0.bundleIdentifier == id }
+            let rule = settings.rules[id]
+            let child = presets.branch((app?.localizedName ?? id) + (rule.map { " · " + ($0.relative ? "Δ " : "") + percent($0.brightness) } ?? ""))
+            child.addItem(ActionItem("Fixed…", on: rule?.relative == false) { [self] in editRule(id, relative: false) })
+            child.addItem(ActionItem("Offset…", on: rule?.relative == true) { [self] in editRule(id, relative: true) })
+            if rule != nil { child.addItem(ActionItem("Remove") { [self] in settings.rules[id] = nil }) }
+        }
     }
 
     private func coordinates(_ warmth: Warmth) {

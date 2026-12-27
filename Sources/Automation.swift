@@ -15,9 +15,10 @@ enum Ambient {
 struct LightRule: Codable, Equatable {
     var brightness: Double
     var contrast: Double?
-    func resolve(_ c: Double?) -> (Double, Double?) {
-        let b = brightness
-        let adjusted = contrast.flatMap { value in c.map { _ in min(1, max(0, value)) } }
+    var relative = false
+    func resolve(_ base: Double, _ c: Double?) -> (Double, Double?) {
+        let b = brightness + (relative ? base : 0)
+        let adjusted = contrast.flatMap { value in c.map { min(1, max(0, value + (relative ? $0 : 0))) } }
         return (max(Display.darkestLit, min(1, b)), adjusted)
     }
 }
@@ -51,6 +52,7 @@ struct LightSettings: Codable {
     var mode = LightMode.manual
     var source: String?
     var clock: [ClockPoint] = []
+    var rules: [String: LightRule] = [:]
     var sensorContrast = false
     /// Lux to brightness percent. Round numbers, steeper in dim light because the eye responds to ratios.
     static let defaultPoints = [0:20,10:30,50:40,100:50,250:60,500:80,1000:100]
@@ -95,6 +97,7 @@ final class Automation: ObservableObject {
     private var timer: Timer?
     private var samples: [Double] = []
     private var saved: [ObjectIdentifier: (Double, Double?)] = [:]
+    private var lastApp: String?
     private var manualUntil: [CGDirectDisplayID: TimeInterval] = [:]
 
     func manualStep(_ display: Display) {
@@ -106,6 +109,10 @@ final class Automation: ObservableObject {
         tick()
     }
     private(set) var warning: String?
+    var front: NSRunningApplication? {
+        let app = NSWorkspace.shared.frontmostApplication
+        return app?.processIdentifier == getpid() ? nil : app
+    }
     var source: Display? {
         let list = screens()
         return list.first { $0.identity == settings.source } ?? list.first { CGDisplayIsBuiltin($0.id) != 0 } ?? list.first
@@ -117,8 +124,8 @@ final class Automation: ObservableObject {
         samples.removeAll()
         topology()
         tick()
-        if settings.mode != .manual || !saved.isEmpty {
-            let seconds: Double = settings.mode == .clock ? 5 : 1
+        if settings.mode != .manual || !settings.rules.isEmpty || !saved.isEmpty {
+            let seconds: Double = settings.mode == .clock && settings.rules.isEmpty ? 5 : 1
             timer = Timer.scheduledTimer(withTimeInterval: seconds, repeats: true) { [weak self] _ in self?.tick() }
         }
     }
@@ -142,7 +149,7 @@ final class Automation: ObservableObject {
     }
 
     func tick() {
-        if settings.mode == .manual && saved.isEmpty {
+        if settings.mode == .manual && settings.rules.isEmpty && saved.isEmpty {
             timer?.invalidate(); timer = nil
         }
         warning = nil
@@ -152,6 +159,8 @@ final class Automation: ObservableObject {
                 if samples.count > 15 { samples.removeFirst() }
             } else { samples.removeAll(); warning = "Ambient sensor unavailable" }
         }
+        if let id = front?.bundleIdentifier { lastApp = id }
+        let rule = lastApp.flatMap { settings.rules[$0] }
         let adaptive = target()
         if settings.mode == .sensor && samples.isEmpty { return }
         let reference = settings.mode == .sync ? source : nil
@@ -160,18 +169,20 @@ final class Automation: ObservableObject {
             let key = ObjectIdentifier(d)
             var base = adaptive
             if let ref = reference, ref !== d, !ref.isBlackedOut, !ref.isFaceLit {
+                // A preset may already have changed the source. Apply its offset only once.
                 let origin = saved[ObjectIdentifier(ref)] ?? (ref.level, ref.contrast)
                 base = LightRule(brightness: max(Display.darkestLit, origin.0), contrast: origin.1)
             }
             var old = saved[key] ?? (d.level, d.contrast)
             if old.1 == nil { old.1 = d.contrast }
-            guard let base else {
+            guard base != nil || rule != nil else {
                 if saved.removeValue(forKey: key) != nil { apply(old, to: d) }
                 continue
             }
             saved[key] = old
-            var result = base.resolve(old.1)
-            result.1 = result.1 ?? old.1
+            let underlying = base?.resolve(old.0, old.1) ?? old
+            var result = rule?.resolve(underlying.0, underlying.1) ?? underlying
+            result.1 = result.1 ?? underlying.1 ?? old.1
             apply(result, to: d)
         }
     }

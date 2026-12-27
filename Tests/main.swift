@@ -59,13 +59,17 @@ precondition(abs(crossing.brightness - 0.6) < 1e-8 && abs(crossing.contrast! - 0
 precondition(ClockPoint.target(points, at: 10) == points[0].value)
 precondition(ClockPoint.target(points, at: 70) == nil)
 precondition(ClockPoint.target(points, at: 1200) == points[1].value)
-precondition(Automation.parseRule("-1", "") == nil)
-precondition(Automation.parseRule("nan", "") == nil)
+precondition(Automation.parseRule("-1", "", relative: false) == nil)
+precondition(Automation.parseRule("nan", "", relative: true) == nil)
+precondition(Automation.parseRule("0", "101", relative: true) == nil)
+let offset = Automation.parseRule("-100", "50", relative: true)!
+precondition(offset.resolve(0, 0.8) == (Display.darkestLit, 1))
+precondition(offset.resolve(0.8, nil).1 == nil)
 var prefs = config
-prefs.clock = points; prefs.mode = .clock
+prefs.clock = points; prefs.rules["test"] = offset; prefs.mode = .clock
 let decoded = try JSONDecoder().decode(LightSettings.self, from: JSONEncoder().encode(prefs))
-precondition(decoded.clock.count == 2 && decoded.points == config.points)
-print("Passed sensor, solar, schedule and persistence checks")
+precondition(decoded.clock.count == 2 && decoded.rules == prefs.rules && decoded.points == config.points)
+print("Passed sensor, solar, schedule, preset and persistence checks")
 
 if CommandLine.arguments.contains("--offscreen") {
     let application = NSApplication.shared
