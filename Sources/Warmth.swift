@@ -67,6 +67,20 @@ final class Warmth: ObservableObject {
     @Published private(set) var preview: Double?
     @Published private(set) var exception: String?
     @Published private(set) var colourError = false
+    private(set) var presetKelvin: Double?
+    private var beforePreset: (pause: Date?, effect: Effect?, end: Date?)?
+    func usePreset(_ value: Double?) {
+        if presetKelvin == nil, value != nil { beforePreset = (pausedUntil, effect, movieEnd) }
+        clearOverrides()
+        presetKelvin = value
+        if value == nil, let previous = beforePreset {
+            pausedUntil = previous.pause
+            effect = previous.effect
+            movieEnd = previous.end
+            beforePreset = nil
+        }
+        update()
+    }
     private var movieEnd: Date?
     private var previewTimer: Timer?, deadline: Timer?
     private var observing = false
@@ -85,8 +99,8 @@ final class Warmth: ObservableObject {
         set { Self.d.set(newValue, forKey: "dimOnPause"); update() }
     }
     var suspended: Bool { pausedUntil != nil || exception != nil }
-    var running: Bool { enabled || effect != nil }
-    var editable: Bool { enabled && !suspended && effect == nil && !fluxIsOpen && preview == nil }
+    var running: Bool { enabled || presetKelvin != nil || effect != nil }
+    var editable: Bool { presetKelvin == nil && enabled && !suspended && effect == nil && !fluxIsOpen && preview == nil }
     var location: [Double]? { Self.d.array(forKey: "location") as? [Double] }
     var locationChanged: () -> Void = {}
     func setLocation(_ coordinates: [Double]?) {
@@ -289,7 +303,7 @@ final class Warmth: ObservableObject {
         if let preview { goal = s.kelvin(preview) }
         else if !active || outputDarkroom { goal = 6500 }
         else if outputMovie { goal = 4500 }
-        else { goal = held?.kelvin ?? s.kelvin(now) }
+        else { goal = presetKelvin ?? held?.kelvin ?? s.kelvin(now) }
         if !gently || preview != nil || outputDarkroom || outputMovie {
             stopGlide(); shown = goal; return apply()
         }

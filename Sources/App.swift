@@ -478,6 +478,7 @@ final class ActionItem: NSMenuItem {
 final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let status = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
     private let hotKeys = HotKeys()
+    lazy var presets = Presets(automation, warmth)
     private let brightnessKeys = BrightnessKeys(), hud = HUD()
     let warmth = Warmth()
     let automation = Automation()
@@ -542,7 +543,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if announce, brightnessKeys.isRunning, !was { hud.show("Brightness keys ready", symbol: "checkmark.circle.fill", on: NSScreen.main) }
     }
 
-    func applicationWillTerminate(_ note: Notification) { automation.stop(); displays.forEach { $0.reset() } }
+    func applicationWillTerminate(_ note: Notification) { presets.apply(nil); automation.stop(); displays.forEach { $0.reset() } }
 
     /// Shortcuts act on whichever screen the pointer is on.
     private var target: Display? {
@@ -653,7 +654,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             menu.addItem(ActionItem("FaceLight", on: d.isFaceLit, shortcut: "⌃⌘5") { d.toggleFaceLight() })
             menu.addItem(.separator())
         }
-        let status = warmth.exception.map { "Paused for " + $0 } ?? warmth.effect?.rawValue ?? warmth.phase.rawValue
+        let status = warmth.exception.map { "Paused for " + $0 } ?? warmth.effect?.rawValue ?? (warmth.presetKelvin != nil ? "Preset" : warmth.phase.rawValue)
         menu.addItem(.sectionHeader(title: "Warmth · " + status))
         if warmth.colourError && !warmth.fluxIsOpen { menu.addItem(.sectionHeader(title: "Color unavailable on a display")) }
         let controls = NSMenu(title: "Schedule & Effects")
@@ -663,10 +664,12 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             if warmth.editable {
                 slider("Warmth", warmth.kelvin, Warmth.range, { $0 < 3000 ? "flame" : $0 < 5500 ? "sunset" : "sun.max" }, { "\(Int(($0 / 50).rounded()) * 50)K" }) { [weak self] in self?.warmth.set($0) }
             }
-            controls.addItem(ActionItem("Warm in the Evening", on: warmth.enabled) { [weak self] in self?.warmth.enabled.toggle() })
+            if warmth.presetKelvin == nil {
+                controls.addItem(ActionItem("Warm in the Evening", on: warmth.enabled) { [weak self] in self?.warmth.enabled.toggle() })
+            }
             if let end = warmth.pausedUntil {
                 menu.addItem(ActionItem("Resume Warmth (paused until " + end.formatted(date: .omitted, time: .shortened) + ")") { [weak self] in self?.warmth.pause(until: nil) })
-            } else if warmth.enabled {
+            } else if warmth.enabled || warmth.presetKelvin != nil {
                 controls.addItem(ActionItem("Pause for an Hour") { [weak self] in self?.warmth.pause(until: Date() + 3600) })
                 controls.addItem(ActionItem("Pause Until Sunrise") { [weak self] in self?.warmth.pauseUntilSunrise() })
             }
@@ -695,7 +698,9 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if Tint.trueToneSupported { menu.addItem(ActionItem("True Tone", on: Tint.trueTone, shortcut: "⌃⌘8") { Tint.trueTone.toggle() }) }
         menu.addItem(.separator())
 
-        automation.menu(in: menu, warmth: warmth)
+        presets.menu(in: menu)
+        if presets.active == nil { automation.menu(in: menu, warmth: warmth) }
+        else { menu.addItem(ActionItem("Resume Automation") { [weak self] in self?.presets.apply(nil) }) }
         let options = NSMenu()
         let login = SMAppService.mainApp
         options.addItem(ActionItem("Open at Login", on: login.status == .enabled) {

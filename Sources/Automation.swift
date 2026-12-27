@@ -113,6 +113,7 @@ final class Automation: ObservableObject {
         try? JSONDecoder().decode([String: LearningCurve].self, from: $0)
     } ?? [:]
     private var pendingSave: Timer?
+    private var presetActive = false
     private func curveID(_ d: Display) -> String { settings.mode.rawValue + "." + d.identity }
     func resetLearning() {
         curves.removeAll()
@@ -125,8 +126,11 @@ final class Automation: ObservableObject {
         UserDefaults.standard.set(try? JSONEncoder().encode(curves), forKey: "learnedCurves")
     }
 
+    func beginPreset() { presetActive = true; manualUntil.removeAll() }
+    func endPreset() { presetActive = false; refresh() }
 
     func manualStep(_ display: Display) {
+        guard !presetActive else { return }
         if learning, display.level > -1, !display.isFaceLit, !display.boosting,
            (front?.bundleIdentifier ?? lastApp).flatMap({ settings.rules[$0] }) == nil {
             var input: Double?
@@ -217,6 +221,7 @@ final class Automation: ObservableObject {
         let rule = lastApp.flatMap { settings.rules[$0] }
         let adaptive = target()
         if settings.mode == .sensor && samples.isEmpty { return }
+        guard !presetActive else { return }
         let reference = settings.mode == .sync ? source : nil
         for d in screens() where !d.isBlackedOut && !d.isFaceLit && d.dim < 1 && !d.boosting {
             if reference != nil, let deadline = manualUntil[d.id], deadline > ProcessInfo.processInfo.systemUptime { continue }

@@ -128,7 +128,11 @@ cal.timeZone = TimeZone(secondsFromGMT: 0)!
 let today = Date(timeIntervalSince1970: 0)
 precondition(Warmth.nextSunrise(after: today, calendar: cal) { _ in 420 } == today + 7 * 3600)
 precondition(Warmth.nextSunrise(after: today + 8 * 3600, calendar: cal) { $0 == today ? 420 : 419 } == today + 86400 + 419 * 60)
-print("Passed composed dimming, Movie, Darkroom, adaptive learning and sunrise checks")
+let fixture = #"{"id":"test","name":"Night","screens":{"a":{"brightness":-0.5},"b":{"brightness":0.4,"contrast":0.6,"volume":0.3}},"kelvin":2800}"#
+let preset = try JSONDecoder().decode(DisplayPreset.self, from: Data(fixture.utf8))
+let copy = try JSONDecoder().decode(DisplayPreset.self, from: JSONEncoder().encode(preset))
+precondition(copy.kelvin == 2800 && copy.screens["a"]?.brightness == -0.5 && copy.screens["a"]?.volume == nil && copy.screens["b"]?.volume == 0.3)
+print("Passed composed dimming, Movie, Darkroom, adaptive learning, preset and sunrise checks")
 
 // Optional live test. Touch only a neutral main display and restore its exact table
 // before evaluating assertions. No brightness, Night Shift or True Tone changes.
