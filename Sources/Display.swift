@@ -250,6 +250,20 @@ final class Display {
         _ = renderColour()
     }
 
+    // Reuse the baseline only when the last write is still installed. A profile
+    // change can replace the table independently on any one display.
+    func refreshCalibration() {
+        guard !yieldingColour, let base = colour.baseline, let live = Self.gamma(id) else { return }
+        let t = colour.tint ?? RGB(r: 1, g: 1, b: 1)
+        func matches(_ old: [Float], _ current: [Float], _ scale: Float) -> Bool {
+            let expected = ColourTable.channel(old, scale: scale, gain: colour.gain)
+            return expected.count == current.count && zip(expected, current).allSatisfy { abs($0 - $1) < 0.003 }
+        }
+        if !matches(base.r, live.r, t.r) || !matches(base.g, live.g, t.g) || !matches(base.b, live.b, t.b) {
+            colour = ColourTable(baseline: live)
+        }
+    }
+
     static func gamma(_ id: CGDirectDisplayID) -> (r: [CGGammaValue], g: [CGGammaValue], b: [CGGammaValue])? {
         let size = CGDisplayGammaTableCapacity(id)
         guard size > 0 else { return nil }
@@ -307,6 +321,8 @@ final class Display {
 
     /// Screens can move after sleep or a cable change.
     func reapply() {
+        refreshCalibration()
+        if dim > 0 { applyDim() }
         if let frame = screen?.frame { [shade, face, black].forEach { $0?.setFrame(frame, display: true) } }
     }
 
