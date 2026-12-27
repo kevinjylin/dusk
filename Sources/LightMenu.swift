@@ -145,6 +145,9 @@ extension Automation {
         menu.addItem(.separator())
         menu.addItem(ActionItem("Auto BlackOut Built-in Display", on: settings.autoBlack) { [self] in settings.autoBlack.toggle() })
         let defaults = UserDefaults.standard
+        menu.addItem(ActionItem("Dim Keyboard During BlackOut", on: defaults.bool(forKey: "dimKeyboard")) {
+            defaults.set(!defaults.bool(forKey: "dimKeyboard"), forKey: "dimKeyboard")
+        })
         menu.addItem(ActionItem("Enhance Sub-zero Contrast", on: defaults.bool(forKey: "subContrast")) { [self] in
             defaults.set(!defaults.bool(forKey: "subContrast"), forKey: "subContrast")
             screens().forEach { $0.applyDim() }

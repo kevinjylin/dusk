@@ -51,3 +51,23 @@ struct CommandSequence {
         return true
     }
 }
+
+final class KeyboardLight {
+    private let client = KeyboardBrightnessClient()
+    private var saved: [UInt64: Float] = [:]
+
+    func dim() {
+        for number in client.copyKeyboardBacklightIDs() ?? [] {
+            let id = number.uint64Value
+            guard client.isKeyboardBuilt(in: id) else { continue }
+            let old = client.brightness(forKeyboard: id)
+            if old > 0, old <= 1, client.setBrightness(0, forKeyboard: id) { saved[id] = old }
+        }
+    }
+    func restore() {
+        for (id, value) in saved where client.brightness(forKeyboard: id) == 0 {
+            _ = client.setBrightness(value, forKeyboard: id)
+        }
+        saved.removeAll()
+    }
+}

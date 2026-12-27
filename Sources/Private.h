@@ -31,3 +31,10 @@ int DisplayServicesUnregisterForBrightnessChangeNotifications(CGDirectDisplayID 
 
 CFTypeRef _Nullable IOHIDServiceClientCopyEvent(CFTypeRef _Nonnull client, int type, int options, int flags) CF_RETURNS_RETAINED;
 double IOHIDEventGetFloatValue(CFTypeRef _Nonnull event, int field);
+
+@interface KeyboardBrightnessClient : NSObject
+- (NSArray<NSNumber *> * _Nullable)copyKeyboardBacklightIDs;
+- (BOOL)isKeyboardBuiltIn:(uint64_t)keyboard;
+- (float)brightnessForKeyboard:(uint64_t)keyboard;
+- (BOOL)setBrightness:(float)value forKeyboard:(uint64_t)keyboard;
+@end

@@ -30,6 +30,7 @@ final class Display {
     private var yieldingColour = false
     private(set) var usingGammaDim = false
     private var shade: NSWindow?, black: NSWindow?, face: NSWindow?
+    private var keyboard: KeyboardLight?
     private var contrastLayer: ScreenEffect?
     private var beforeFace: (level: Double, contrast: Double?)?
 
@@ -294,6 +295,7 @@ final class Display {
         restoreLevel = level
         stopGlide()
         isBlackedOut = true
+        if CGDisplayIsBuiltin(id) != 0, UserDefaults.standard.bool(forKey: "dimKeyboard") { keyboard = KeyboardLight(); keyboard?.dim() }
         let w = makeWindow(.black, level: NSWindow.Level(Int(CGShieldingWindowLevel())))
         w.ignoresMouseEvents = false
         w.contentView = ClickView { [weak self] in self?.endBlackOut() }   // a click always brings the picture back
@@ -304,6 +306,7 @@ final class Display {
     func endBlackOut() {
         guard isBlackedOut else { return }
         isBlackedOut = false
+        keyboard?.restore(); keyboard = nil
         close(&black)
         let previous = restoreLevel ?? 0.5
         restoreLevel = nil
