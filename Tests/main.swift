@@ -189,7 +189,8 @@ if CommandLine.arguments.contains("--offscreen") {
         warmth.excluded = [:]
         precondition(warmth.exception == nil)
     }
-    print("Passed phase editing, preview, pause, effects, and exceptions checks")
+    checkPanels(warmth)
+    print("Passed phase editing, preview, pause, effects, exceptions and panel checks")
 }
 
 // Optional live test. Touch only a neutral main display and restore its exact table
