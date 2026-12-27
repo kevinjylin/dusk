@@ -1,12 +1,14 @@
 import AppKit
+import Metal
 
 /// A display-local backdrop lets dimming and contrast coexist with a separate warmth owner.
 final class ScreenEffect {
     private let backdrop: CALayer
     private let filter: NSObject
     private let window: NSWindow
+    private var metal: CAMetalLayer?
 
-    init?(_ window: NSWindow) {
+    init?(_ window: NSWindow, edr: Bool) {
         guard let kind = NSClassFromString("CABackdropLayer") as? CALayer.Type,
               let matrix = CAFilter.filter(withType: "colorMatrix") as? NSObject,
               let view = window.contentView else { return nil }
@@ -17,6 +19,29 @@ final class ScreenEffect {
         window.backgroundColor = .clear
         view.wantsLayer = true
         guard let root = view.layer else { return nil }
+        if edr {
+            guard let device = MTLCreateSystemDefaultDevice() else { return nil }
+            let layer = CAMetalLayer()
+            layer.device = device
+            layer.pixelFormat = .rgba16Float
+            layer.colorspace = CGColorSpace(name: CGColorSpace.extendedLinearDisplayP3)
+            layer.wantsExtendedDynamicRangeContent = true
+            layer.isOpaque = false
+            layer.frame = view.bounds
+            layer.autoresizingMask = [.layerWidthSizable, .layerHeightSizable]
+            root.addSublayer(layer)
+            guard let drawable = layer.nextDrawable(), let buffer = device.makeCommandQueue()?.makeCommandBuffer() else { return nil }
+            let pass = MTLRenderPassDescriptor()
+            pass.colorAttachments[0].texture = drawable.texture
+            pass.colorAttachments[0].loadAction = .clear
+            pass.colorAttachments[0].storeAction = .store
+            pass.colorAttachments[0].clearColor = MTLClearColorMake(0,0,0,0)
+            guard let encoder = buffer.makeRenderCommandEncoder(descriptor: pass) else { return nil }
+            encoder.endEncoding()
+            buffer.present(drawable)
+            buffer.commit()
+            metal = layer
+        }
         backdrop.frame = view.bounds
         backdrop.autoresizingMask = [.layerWidthSizable, .layerHeightSizable]
         backdrop.setValue(true, forKey: "windowServerAware")

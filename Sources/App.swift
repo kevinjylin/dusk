@@ -512,7 +512,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         DistributedNotificationCenter.default().addObserver(forName: .init("com.apple.accessibility.api"), object: nil, queue: .main) { [weak self] _ in
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { self?.syncBrightnessKeys(announce: true) }
         }
-        brightnessKeys.brightness = { [weak self] in self?.step($0, fine: $1) }
+        brightnessKeys.brightness = { [weak self] in self?.step($0, fine: $1, repeated: $2) }
         brightnessKeys.volume = { [weak self] in self?.hud.makeWay() }
         syncBrightnessKeys()
         DispatchQueue.main.async { [hud] in hud.prepare() }
@@ -565,9 +565,10 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     // MARK: Shortcuts (same combinations Lunar uses)
 
-    private func step(_ direction: Double, fine: Bool = false) {
+    private func step(_ direction: Double, fine: Bool = false, repeated: Bool = false) {
         guard let d = target else { return }
-        if brightnessKeys.isRunning, !hud.isShowing, d.macOSCanStep(direction, fine: fine) {
+        if !fine, d.boostKey(direction, repeated: repeated) { return }
+        if brightnessKeys.isRunning, !d.boosting, !hud.isShowing, d.macOSCanStep(direction, fine: fine) {
             brightnessKeys.pressForMacOS(direction, fine: fine)
             hud.makeWay()
         } else {
@@ -643,6 +644,11 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
             if let c = d.contrast { slider("\(d.name) contrast", c, 0...1, { _ in "circle.lefthalf.filled" }) { d.setContrast($0) } }
             if let v = d.volume { slider("\(d.name) volume", v, 0...1, { _ in "speaker.wave.2" }) { d.setVolume($0) } }
+            if d.canBoost || d.boosting {
+                menu.addItem(ActionItem(d.boostStatus ?? "XDR Boost (Experimental)", on: d.boosting) {
+                    d.boosting ? d.stopBoost() : d.startBoost()
+                })
+            }
             menu.addItem(ActionItem("BlackOut", on: d.isBlackedOut, shortcut: "⌃⌘6") { d.toggleBlackOut() })
             menu.addItem(ActionItem("FaceLight", on: d.isFaceLit, shortcut: "⌃⌘5") { d.toggleFaceLight() })
             menu.addItem(.separator())

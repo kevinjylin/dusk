@@ -152,6 +152,15 @@ extension Automation {
             defaults.set(!defaults.bool(forKey: "subContrast"), forKey: "subContrast")
             screens().forEach { $0.applyDim() }
         })
+        if screens().contains(where: \.canBoost) {
+            menu.addItem(ActionItem("Double Tap Brightness Up for XDR", on: defaults.bool(forKey: "boostKeys")) {
+                defaults.set(!defaults.bool(forKey: "boostKeys"), forKey: "boostKeys")
+            })
+            let cap = menu.branch("XDR Limit")
+            for n in [0.25,0.5,0.75,1] {
+                cap.addItem(ActionItem(percent(n), on: (defaults.object(forKey: "boostFraction") as? Double ?? 1) == n) { defaults.set(n, forKey: "boostFraction") })
+            }
+        }
     }
 
     private func coordinates(_ warmth: Warmth) {

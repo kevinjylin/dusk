@@ -59,7 +59,7 @@ final class HotKeys {
 final class BrightnessKeys {
     private var tap: CFMachPort?
     private var source: CFRunLoopSource?
-    var brightness: (_ direction: Double, _ fine: Bool) -> Void = { _, _ in }
+    var brightness: (_ direction: Double, _ fine: Bool, _ repeated: Bool) -> Void = { _, _, _ in }
     /// Volume always stays with macOS. This only says that its pop-up is about to appear.
     var volume: () -> Void = {}
     private var lastStep = 0.0
@@ -102,7 +102,7 @@ final class BrightnessKeys {
         let now = ProcessInfo.processInfo.systemUptime
         if held, now - lastStep < 0.055 { return true }   // keep an even, controllable pace
         lastStep = now
-        brightness(code == 2 ? 1 : -1, !mods.isEmpty)
+        brightness(code == 2 ? 1 : -1, !mods.isEmpty, held)
         return true
     }
 

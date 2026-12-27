@@ -182,7 +182,7 @@ final class Automation: ObservableObject {
         let adaptive = target()
         if settings.mode == .sensor && samples.isEmpty { return }
         let reference = settings.mode == .sync ? source : nil
-        for d in screens() where !d.isBlackedOut && !d.isFaceLit && d.dim < 1 {
+        for d in screens() where !d.isBlackedOut && !d.isFaceLit && d.dim < 1 && !d.boosting {
             if reference != nil, let deadline = manualUntil[d.id], deadline > ProcessInfo.processInfo.systemUptime { continue }
             let key = ObjectIdentifier(d)
             var base = adaptive
@@ -233,7 +233,7 @@ final class Automation: ObservableObject {
         restoreAppearance()
         for d in screens() {
             if let old = saved[ObjectIdentifier(d)] {
-                d.endFaceLight(); d.endBlackOut(); d.level = old.0
+                d.stopBoost(); d.endFaceLight(); d.endBlackOut(); d.level = old.0
                 if let c = old.1 { d.setContrast(c) }
             }
         }

@@ -31,7 +31,15 @@ final class Display {
     private(set) var usingGammaDim = false
     private var shade: NSWindow?, black: NSWindow?, face: NSWindow?
     private var keyboard: KeyboardLight?
-    private var contrastLayer: ScreenEffect?
+    private static var boosts = 0
+    private static var restoreNightShift = false
+    private var boost: ScreenEffect?, contrastLayer: ScreenEffect?
+    private var boostTimer: Timer?
+    private var beforeBoost = 0.0
+    private var lastUp = -10.0
+    private(set) var boostStatus: String?
+    var boosting: Bool { boost != nil }
+    var canBoost: Bool { (screen?.maximumPotentialExtendedDynamicRangeColorComponentValue ?? 1) > 1 }
     private var beforeFace: (level: Double, contrast: Double?)?
 
     init(id: CGDirectDisplayID, name: String, ddc: DDC?) {
@@ -87,6 +95,7 @@ final class Display {
     }
 
     private func apply(_ value: Double) {
+        if boosting { stopBoost(restore: false) }
         let v = min(maxLevel, max(-1, value))
         if v <= -1, case .native = backlight { _ = DisplayServicesSetBrightness(id, 0) }   // pointer and all, at once
         else if dim == 0 || dim >= 1 || v >= 0 || raw.map({ abs($0 - Self.lowestLit) > 0.005 }) == true { setHardware(max(0, v)) }
@@ -109,7 +118,7 @@ final class Display {
     }
 
     /// Nobody should open their Mac to a black screen and think it is broken.
-    func wake() { if dim >= 1 { level = Self.darkestLit } else { endBlackOut() }; holdBacklight() }
+    func wake() { stopBoost(); if dim >= 1 { level = Self.darkestLit } else { endBlackOut() }; holdBacklight() }
 
     // MARK: Keyboard steps
 
@@ -169,7 +178,7 @@ final class Display {
         } else {
             if contrastLayer == nil {
                 let overlay = makeWindow(.clear, level: NSWindow.Level(NSWindow.Level.screenSaver.rawValue - 1))
-                contrastLayer = ScreenEffect(overlay)
+                contrastLayer = ScreenEffect(overlay, edr: false)
                 if contrastLayer == nil { overlay.close() }
             }
             // The recovered strength, curve and width are 0.5, 1 and 1. Dusk uses a smooth middle peak.
@@ -286,11 +295,72 @@ final class Display {
         return (Array(r.prefix(Int(n))), Array(g.prefix(Int(n))), Array(b.prefix(Int(n))))
     }
 
+    // MARK: Extended range
+
+    func boostKey(_ direction: Double, repeated: Bool) -> Bool {
+        if boosting {
+            if repeated && direction > 0 { return true }
+            stopBoost(); return direction > 0
+        }
+        guard direction > 0, !repeated, canBoost, level >= 0.999,
+              UserDefaults.standard.bool(forKey: "boostKeys") else {
+            if direction < 0 { lastUp = -10 }
+            return false
+        }
+        let now = ProcessInfo.processInfo.systemUptime
+        if now - lastUp <= 0.45 { lastUp = -10; startBoost(); return true }
+        lastUp = now
+        return false
+    }
+
+    func startBoost() {
+        guard canBoost, !boosting, !isBlackedOut, !isFaceLit, dim == 0 else { return }
+        let overlay = makeWindow(.clear, level: .screenSaver)
+        guard let effect = ScreenEffect(overlay, edr: true) else { overlay.close(); boostStatus = "EDR unavailable"; return }
+        beforeBoost = level
+        level = 1
+        boost = effect
+        if Self.boosts == 0 {
+            Self.restoreNightShift = Tint.nightShift
+            if Self.restoreNightShift { Tint.nightShift = false }
+        }
+        Self.boosts += 1
+        boostStatus = "Waiting for headroom…"
+        let start = ProcessInfo.processInfo.systemUptime
+        var active = false
+        boostTimer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] timer in
+            guard let self, let screen = self.screen else { timer.invalidate(); self?.stopBoost(); return }
+            let headroom = screen.maximumExtendedDynamicRangeColorComponentValue
+            if headroom > 1.01 {
+                active = true
+                let fraction = UserDefaults.standard.object(forKey: "boostFraction") as? Double ?? 1
+                self.boost?.update(gain: 1 + (headroom - 1) * fraction)
+                self.boostStatus = "XDR · " + percent(fraction)
+            } else if active || ProcessInfo.processInfo.systemUptime - start >= 8 {
+                self.stopBoost()
+                self.boostStatus = "No EDR headroom"
+            }
+        }
+    }
+
+    func stopBoost(restore: Bool = true) {
+        guard boosting else { return }
+        boostTimer?.invalidate(); boostTimer = nil
+        boost?.close(); boost = nil; boostStatus = nil
+        Self.boosts -= 1
+        if Self.boosts == 0, Self.restoreNightShift {
+            Tint.nightShift = true
+            Self.restoreNightShift = false
+        }
+        if restore { level = beforeBoost }
+    }
+
     // MARK: BlackOut and FaceLight
 
     func toggleBlackOut() { isBlackedOut ? endBlackOut() : beginBlackOut() }
 
     private func beginBlackOut() {
+        stopBoost()
         endFaceLight()
         restoreLevel = level
         stopGlide()
@@ -319,6 +389,7 @@ final class Display {
     func toggleFaceLight() {
         if isFaceLit { return endFaceLight() }
         endBlackOut()
+        stopBoost()
         beforeFace = (level, contrast)
         level = 1
         if contrast != nil { setContrast(0.9) }
@@ -344,6 +415,7 @@ final class Display {
     }
 
     func reset() {
+        stopBoost()
         contrastLayer?.close(); contrastLayer = nil
         stopGlide()
         endBlackOut()

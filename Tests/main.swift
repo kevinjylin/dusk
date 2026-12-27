@@ -81,12 +81,14 @@ if CommandLine.arguments.contains("--offscreen") {
     let menu = NSMenu()
     Automation().menu(in: menu, warmth: Warmth())
     precondition(menu.items.first?.submenu?.items.contains { $0.title == "Daily Schedule" } == true)
-    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 32, height: 32), styleMask: .borderless, backing: .buffered, defer: false)
-    window.isReleasedWhenClosed = false
-    let layer = ScreenEffect(window)
-    precondition(layer != nil && !window.isVisible)
-    layer?.update(gain: 1.1, contrast: 1.5)
-    layer?.close()
+    for edr in [false, true] {
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 32, height: 32), styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let layer = ScreenEffect(window, edr: edr)
+        precondition(layer != nil && !window.isVisible)
+        layer?.update(gain: 1.1, contrast: 1.5)
+        layer?.close()
+    }
     print("Offscreen menu and display layers initialized")
 }
 
