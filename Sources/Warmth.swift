@@ -64,10 +64,11 @@ final class Warmth: ObservableObject {
     enum Effect: String { case movie = "Movie", darkroom = "Darkroom" }
     @Published private(set) var effect: Effect?
     @Published private(set) var pausedUntil: Date?
+    @Published private(set) var preview: Double?
     @Published private(set) var exception: String?
     @Published private(set) var colourError = false
     private var movieEnd: Date?
-    private var deadline: Timer?
+    private var previewTimer: Timer?, deadline: Timer?
     private var observing = false
     private var outputMovie = false, outputDarkroom = false
     private var pauseShade = 0.0
@@ -85,7 +86,7 @@ final class Warmth: ObservableObject {
     }
     var suspended: Bool { pausedUntil != nil || exception != nil }
     var running: Bool { enabled || effect != nil }
-    var editable: Bool { enabled && !suspended && effect == nil && !fluxIsOpen }
+    var editable: Bool { enabled && !suspended && effect == nil && !fluxIsOpen && preview == nil }
     var location: [Double]? { Self.d.array(forKey: "location") as? [Double] }
     var locationChanged: () -> Void = {}
     func setLocation(_ coordinates: [Double]?) {
@@ -191,6 +192,9 @@ final class Warmth: ObservableObject {
     }
 
     private func clearOverrides() {
+        previewTimer?.invalidate()
+        previewTimer = nil
+        preview = nil
         effect = nil
         movieEnd = nil
         pausedUntil = nil
@@ -204,6 +208,33 @@ final class Warmth: ObservableObject {
             effect = mode
             if mode == .movie { movieEnd = Date().addingTimeInterval(9000) }
         }
+        update()
+    }
+
+    func togglePreview() {
+        guard preview == nil else { return stopPreview() }
+        guard !fluxIsOpen else { return }
+        let start = ProcessInfo.processInfo.systemUptime
+        preview = 0
+        update(gently: false)
+        let timer = Timer(timeInterval: 1.0 / 30, repeats: true) { [weak self] timer in
+            guard let self else { return timer.invalidate() }
+            let progress = (ProcessInfo.processInfo.systemUptime - start) / 12
+            guard progress < 1 else { return stopPreview() }
+            let minute = progress * 1440
+            preview = minute
+            shown = schedule.kelvin(minute)
+            apply()
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        previewTimer = timer
+    }
+
+    func stopPreview() {
+        guard preview != nil else { return }
+        previewTimer?.invalidate()
+        previewTimer = nil
+        preview = nil
         update()
     }
 
@@ -251,14 +282,15 @@ final class Warmth: ObservableObject {
         if held?.phase != s.phase(now) { held = nil }
         let reason = running && (skipFullscreen || !excluded.isEmpty) ? activeException() : nil
         if exception != reason { exception = reason }
-        let active = running && !suspended
+        let active = running && !suspended && preview == nil
         outputMovie = active && effect == .movie
         outputDarkroom = active && effect == .darkroom
-        pauseShade = (!running || suspended) && dimOnPause ? 0.35 : 0
-        if !active || outputDarkroom { goal = 6500 }
+        pauseShade = (!running || suspended) && dimOnPause && preview == nil ? 0.35 : 0
+        if let preview { goal = s.kelvin(preview) }
+        else if !active || outputDarkroom { goal = 6500 }
         else if outputMovie { goal = 4500 }
         else { goal = held?.kelvin ?? s.kelvin(now) }
-        if !gently || outputDarkroom || outputMovie {
+        if !gently || preview != nil || outputDarkroom || outputMovie {
             stopGlide(); shown = goal; return apply()
         }
         if abs(1e6 / goal - 1e6 / shown) <= 0.05 {
