@@ -2,13 +2,14 @@ import SwiftUI
 import ServiceManagement
 
 enum SettingsPage: String, CaseIterable {
-    case general = "General", warmth = "Warmth"
+    case general = "General", displays = "Displays", warmth = "Warmth"
 
     var identifier: NSToolbarItem.Identifier { .init(rawValue) }
 
     var symbol: String {
         switch self {
         case .warmth: "sun.horizon"
+        case .displays: "display"
         case .general: "gearshape"
         }
     }
@@ -131,6 +132,7 @@ struct SettingsView: View {
         Form {
             switch navigation.page {
             case .warmth: WarmthPanel(warmth: app.warmth)
+            case .displays: displayPage
             case .general: generalPage
             }
         }
@@ -145,6 +147,13 @@ struct SettingsView: View {
 extension SettingsView {
     private func binding<T>(_ read: @escaping () -> T, _ write: @escaping (T) -> Void) -> Binding<T> {
         Binding(get: read, set: { value in write(value); navigation.refresh() })
+    }
+
+    private func preference(_ key: String, update: @escaping () -> Void = {}) -> Binding<Bool> {
+        binding({ UserDefaults.standard.bool(forKey: key) }) {
+            UserDefaults.standard.set($0, forKey: key)
+            update()
+        }
     }
 
     private func option(_ title: String, _ flag: Binding<Bool>) -> some View {
@@ -185,5 +194,63 @@ extension SettingsView {
 
     private func lightFlag(_ path: WritableKeyPath<LightSettings, Bool>) -> Binding<Bool> {
         binding({ app.automation.settings[keyPath: path] }) { app.automation.settings[keyPath: path] = $0 }
+    }
+
+    @ViewBuilder var displayPage: some View {
+        ForEach(app.displays, id: \.id) { screen in
+            Section(screen.name) {
+                let level = binding({ screen.level }) { value in
+                    screen.level = value
+                    app.automation.manualStep(screen)
+                }
+                displaySlider("Brightness", level, Display.darkestLit...screen.maxLevel)
+                if screen.contrast != nil {
+                    displaySlider("Contrast", binding({ screen.contrast ?? 0 }, screen.setContrast))
+                }
+                if screen.volume != nil {
+                    displaySlider("Volume", binding({ screen.volume ?? 0 }, screen.setVolume))
+                }
+                HStack {
+                    Button(screen.isBlackedOut ? "End BlackOut" : "BlackOut", systemImage: "moon.fill") {
+                        screen.toggleBlackOut(); navigation.refresh()
+                    }
+                    Button(screen.isFaceLit ? "End FaceLight" : "FaceLight", systemImage: "sun.max") {
+                        screen.toggleFaceLight(); navigation.refresh()
+                    }
+                    Spacer()
+                    if screen.canBoost {
+                        Button(screen.boosting ? "Stop XDR" : "Boost XDR") {
+                            if screen.boosting { screen.stopBoost() } else { screen.startBoost() }
+                            navigation.refresh()
+                        }
+                    }
+                }
+            }
+        }
+        Section("Below minimum brightness") {
+            option("Enhance contrast", preference("subContrast") { app.displays.forEach { $0.applyDim() } })
+            option("Use a dark overlay", "Use this if color-table dimming affects your display profile.", preference("overlayOnly") { app.displays.forEach { $0.applyDim() } })
+        }
+        Section("BlackOut") {
+            option("Automatically darken the built-in display", "When a separate external display connects.", lightFlag(\.autoBlack))
+            option("Dim the keyboard during BlackOut", preference("dimKeyboard"))
+        }
+        if app.displays.contains(where: \.canBoost) {
+            Section("XDR · Experimental") {
+                option("Double-tap brightness up to boost", preference("boostKeys"))
+                let key = "boostFraction"
+                Picker("Boost limit", selection: binding({ UserDefaults.standard.object(forKey: key) as? Double ?? 1 }) { UserDefaults.standard.set($0, forKey: key) }) {
+                    ForEach([0.25,0.5,0.75,1], id: \.self) { Text(percent($0)) }
+                }.pickerStyle(.segmented)
+            }
+        }
+    }
+
+    private func displaySlider(_ name: String, _ value: Binding<Double>, _ range: ClosedRange<Double> = 0...1) -> some View {
+        HStack {
+            Text(name).frame(width: 82, alignment: .leading)
+            Slider(value: value, in: range).labelsHidden().accessibilityLabel(name).tint(.secondary)
+            Text(percent(value.wrappedValue)).monospacedDigit().frame(width: 55, alignment: .trailing)
+        }
     }
 }

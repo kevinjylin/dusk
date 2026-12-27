@@ -493,6 +493,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         Display.backlightChanged = { [weak self] id in
             self?.displays.first { $0.id == id }?.holdBacklight()
             self?.automation.sourceChanged(id)
+            if self?.settingsWindow.page == .displays { self?.settingsWindow.refresh() }
         }
         let menu = NSMenu()
         menu.delegate = self
