@@ -70,6 +70,7 @@ final class Warmth: ObservableObject {
     private var deadline: Timer?
     private var observing = false
     private var outputMovie = false, outputDarkroom = false
+    private var pauseShade = 0.0
     var excluded: [String: String] {
         get { Self.d.dictionary(forKey: "warmthExceptions") as? [String:String] ?? [:] }
         set { Self.d.set(newValue, forKey: "warmthExceptions"); update() }
@@ -77,6 +78,10 @@ final class Warmth: ObservableObject {
     var skipFullscreen: Bool {
         get { Self.d.bool(forKey: "skipFullscreen") }
         set { Self.d.set(newValue, forKey: "skipFullscreen"); update() }
+    }
+    var dimOnPause: Bool {
+        get { Self.d.bool(forKey: "dimOnPause") }
+        set { Self.d.set(newValue, forKey: "dimOnPause"); update() }
     }
     var suspended: Bool { pausedUntil != nil || exception != nil }
     var running: Bool { enabled || effect != nil }
@@ -249,6 +254,7 @@ final class Warmth: ObservableObject {
         let active = running && !suspended
         outputMovie = active && effect == .movie
         outputDarkroom = active && effect == .darkroom
+        pauseShade = (!running || suspended) && dimOnPause ? 0.35 : 0
         if !active || outputDarkroom { goal = 6500 }
         else if outputMovie { goal = 4500 }
         else { goal = held?.kelvin ?? s.kelvin(now) }
@@ -275,7 +281,7 @@ final class Warmth: ObservableObject {
         retryTimer = nil
         guard !fluxIsOpen else { return }
         let target: RGB? = shown < 6495 ? .kelvin(shown) : nil
-        let ok = Display.setTint(target, on: displays(), movie: outputMovie, darkroom: outputDarkroom)
+        let ok = Display.setTint(target, on: displays(), movie: outputMovie, darkroom: outputDarkroom, pauseDim: pauseShade)
         let failed = !ok
         if colourError != failed { colourError = failed }
         guard !ok,

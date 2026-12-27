@@ -28,6 +28,7 @@ final class Display {
     private var dimRetry: Timer?
     private var warmth: RGB?
     private var movie = false, yieldingColour = false
+    private var pauseDim = 0.0
     private var darkroom: ScreenEffect?
     private(set) var usingGammaDim = false
     private var shade: NSWindow?, black: NSWindow?, face: NSWindow?
@@ -198,11 +199,12 @@ final class Display {
     private func updateShade() {
         // If a later dim step failed, account for the gain already applied.
         let amount = max(0, 1 - Double(Float(1 - dim * Self.deepestDim) / colour.gain))
-        guard amount > 0 || dim >= 1 else { return close(&shade) }
+        let alpha = 1 - (1 - amount) * (1 - pauseDim)
+        guard alpha > 0 || dim >= 1 else { return close(&shade) }
         let w = shade ?? makeWindow(.black, level: .screenSaver, alpha: 0)
         shade = w
         // Screens whose backlight cannot be switched off get a black picture instead.
-        if dim >= 1, case .native = backlight { w.alphaValue = Self.deepestDim } else { w.alphaValue = dim >= 1 ? 1 : amount }
+        if dim >= 1, case .native = backlight { w.alphaValue = Self.deepestDim } else { w.alphaValue = dim >= 1 ? 1 : alpha }
         // While off, a click brings the picture back, in case the keys are not available.
         if dim >= 1, w.ignoresMouseEvents {
             w.contentView = ClickView { [weak self] in self?.level = Self.darkestLit }
@@ -264,12 +266,13 @@ final class Display {
 
     @discardableResult
     static func setTint(_ tint: RGB?, on displays: [Display], movie: Bool = false,
-                        darkroom: Bool = false) -> Bool {
+                        darkroom: Bool = false, pauseDim: Double = 0) -> Bool {
         var success = true
         for d in displays {
             d.yieldingColour = false
             d.warmth = tint
             d.movie = movie
+            d.pauseDim = pauseDim
             if !darkroom {
                 d.darkroom?.close()
                 d.darkroom = nil
@@ -289,6 +292,7 @@ final class Display {
         colour = ColourTable()
         warmth = nil
         movie = false
+        pauseDim = 0
         darkroom?.close()
         darkroom = nil
         _ = renderColour()
