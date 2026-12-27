@@ -38,11 +38,41 @@ extension Automation {
         }
     }
 
+    static func parseRule(_ b: String, _ c: String) -> LightRule? {
+        let range = 0.0...100.0
+        guard let value = Double(b), range.contains(value), c.isEmpty || Double(c).map(range.contains) == true else { return nil }
+        return LightRule(brightness: value / 100, contrast: Double(c).map { $0 / 100 })
+    }
+
+    func editClock(_ old: ClockPoint?) {
+        let m = old?.minute ?? 480
+        form("Daily brightness", [
+            ("Local time (HH:MM)", String(format: "%02d:%02d", m / 60, m % 60)),
+            ("Brightness (0–100)", String(Int(((old?.value.brightness ?? 0.5) * 100).rounded()))),
+            ("Contrast (optional, 0–100)", old?.value.contrast.map { String(Int(($0 * 100).rounded())) } ?? ""),
+            ("Ramp minutes (0, 5, 30)", String(old?.ramp ?? 5)),
+            ("Hold (0 = next, 30, 60, 120, 240)", String(old?.hold ?? 0))
+        ]) { fields in
+            let bits = fields[0].split(separator: ":", omittingEmptySubsequences: false)
+            guard bits.count == 2, let h = Int(bits[0]), let m = Int(bits[1]), (0..<24).contains(h), (0..<60).contains(m),
+                  let rule = Self.parseRule(fields[1], fields[2]),
+                  let ramp = Int(fields[3]), [0,5,30].contains(ramp),
+                  let hold = Int(fields[4]), [0,30,60,120,240].contains(hold) else { return false }
+            let minute = h * 60 + m
+            var list = settings.clock.filter { $0.minute != old?.minute }
+            guard !list.contains(where: { $0.minute == minute }) else { return false }
+            list.append(ClockPoint(minute: minute, value: rule, ramp: ramp, hold: hold))
+            settings.clock = list.sorted { $0.minute < $1.minute }
+            return true
+        }
+    }
+
     func select(_ mode: LightMode, warmth: Warmth) {
         if mode == .location && UserDefaults.standard.array(forKey: "location") == nil {
             coordinates(warmth)
             guard UserDefaults.standard.array(forKey: "location") != nil else { return }
         }
+        if mode == .clock && settings.clock.isEmpty { editClock(nil); guard !settings.clock.isEmpty else { return } }
         settings.mode = mode
     }
 
@@ -67,6 +97,14 @@ extension Automation {
         for d in screens() {
             sync.addItem(ActionItem(d.name, on: source === d) { [self] in settings.source = d.identity })
         }
+        let clock = menu.branch("Daily Schedule")
+        for point in settings.clock {
+            let title = String(format: "%02d:%02d", point.minute / 60, point.minute % 60) + " · " + percent(point.value.brightness)
+            let entry = clock.branch(title)
+            entry.addItem(ActionItem("Edit…") { [self] in editClock(point) })
+            entry.addItem(ActionItem("Remove") { [self] in settings.clock.removeAll { $0.minute == point.minute } })
+        }
+        clock.addItem(ActionItem("Add Time…") { [self] in editClock(nil) })
         menu.addItem(ActionItem("Set Coordinates…") { [self] in coordinates(warmth) })
         let sensor = menu.branch("Ambient Light")
         if let lux = Ambient.lux(), lux < 1_000_000 {

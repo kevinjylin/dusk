@@ -49,18 +49,30 @@ for (latitude, day) in [(0.0, 81), (23.44, 172), (45, 172), (60, 172), (90, 172)
     precondition(summer.brightness > 0.999 && summer.brightness <= 1)
 }
 precondition(atSolarNoon(45, day: 355).brightness < 0.6)
+let points = [
+    ClockPoint(minute: 10, value: LightRule(brightness: 1, contrast: 0.8), ramp: 30, hold: 60),
+    ClockPoint(minute: 1200, value: LightRule(brightness: 0.2, contrast: 0.4), ramp: 0, hold: 0)
+]
+precondition(ClockPoint.target([], at: 0) == nil)
+let crossing = ClockPoint.target(points, at: 1435)!
+precondition(abs(crossing.brightness - 0.6) < 1e-8 && abs(crossing.contrast! - 0.6) < 1e-8)
+precondition(ClockPoint.target(points, at: 10) == points[0].value)
+precondition(ClockPoint.target(points, at: 70) == nil)
+precondition(ClockPoint.target(points, at: 1200) == points[1].value)
+precondition(Automation.parseRule("-1", "") == nil)
+precondition(Automation.parseRule("nan", "") == nil)
 var prefs = config
-prefs.mode = .sensor
+prefs.clock = points; prefs.mode = .clock
 let decoded = try JSONDecoder().decode(LightSettings.self, from: JSONEncoder().encode(prefs))
-precondition(decoded.mode == .sensor && decoded.points == config.points)
-print("Passed sensor, solar and persistence checks")
+precondition(decoded.clock.count == 2 && decoded.points == config.points)
+print("Passed sensor, solar, schedule and persistence checks")
 
 if CommandLine.arguments.contains("--offscreen") {
     let application = NSApplication.shared
     application.setActivationPolicy(.prohibited)
     let menu = NSMenu()
     Automation().menu(in: menu, warmth: Warmth())
-    precondition(menu.items.first?.submenu?.items.contains { $0.title == "Sync Source" } == true)
+    precondition(menu.items.first?.submenu?.items.contains { $0.title == "Daily Schedule" } == true)
     print("Offscreen menu initialized")
 }
 

@@ -22,11 +22,35 @@ struct LightRule: Codable, Equatable {
     }
 }
 
-enum LightMode: String, Codable, CaseIterable { case manual = "Manual", sync = "Sync", sensor = "Sensor", location = "Location" }
+struct ClockPoint: Codable {
+    var minute: Int
+    var value: LightRule
+    var ramp: Int
+    var hold: Int
+    // Entries are sorted and unique. A ramp ends at the entry, including across midnight.
+    static func target(_ points: [Self], at minute: Double) -> LightRule? {
+        guard let last = points.last else { return nil }
+        let previous = points.last { Double($0.minute) <= minute } ?? last
+        let next = points.first { Double($0.minute) > minute } ?? points[0]
+        let elapsed = (minute - Double(previous.minute) + 1440).truncatingRemainder(dividingBy: 1440)
+        let remaining = 1440 - (minute - Double(next.minute) + 1440).truncatingRemainder(dividingBy: 1440)
+        let duration = min(Double(next.ramp), elapsed + remaining)
+        if remaining < duration {
+            let t = 1 - remaining / duration
+            func blend(_ a: Double, _ b: Double) -> Double { a + (b - a) * t }
+            let c = previous.value.contrast.flatMap { a in next.value.contrast.map { blend(a, $0) } }
+            return LightRule(brightness: blend(previous.value.brightness, next.value.brightness), contrast: c)
+        }
+        return previous.hold == 0 || elapsed < Double(previous.hold) ? previous.value : nil
+    }
+}
+
+enum LightMode: String, Codable, CaseIterable { case manual = "Manual", sync = "Sync", sensor = "Sensor", location = "Location", clock = "Clock" }
 
 struct LightSettings: Codable {
     var mode = LightMode.manual
     var source: String?
+    var clock: [ClockPoint] = []
     var sensorContrast = false
     /// Lux to brightness percent. Round numbers, steeper in dim light because the eye responds to ratios.
     static let defaultPoints = [0:20,10:30,50:40,100:50,250:60,500:80,1000:100]
@@ -94,7 +118,8 @@ final class Automation: ObservableObject {
         topology()
         tick()
         if settings.mode != .manual || !saved.isEmpty {
-            timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.tick() }
+            let seconds: Double = settings.mode == .clock ? 5 : 1
+            timer = Timer.scheduledTimer(withTimeInterval: seconds, repeats: true) { [weak self] _ in self?.tick() }
         }
     }
 
@@ -106,6 +131,7 @@ final class Automation: ObservableObject {
     private func target() -> LightRule? {
         switch settings.mode {
         case .manual, .sync: return nil
+        case .clock: return ClockPoint.target(settings.clock, at: Warmth.minutes())
         case .sensor:
             guard !samples.isEmpty else { return nil }
             return LightRule(brightness: settings.sensor(samples.reduce(0,+) / Double(samples.count)), contrast: settings.sensorContrast ? 0.2 : nil)
