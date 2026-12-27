@@ -478,6 +478,7 @@ final class ActionItem: NSMenuItem {
 final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let status = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
     let shortcuts = Shortcuts()
+    private let settingsWindow = SettingsWindow()
     lazy var presets = Presets(automation, warmth)
     private let brightnessKeys = BrightnessKeys(), hud = HUD()
     let warmth = Warmth()
@@ -629,6 +630,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             })
         }
         shortcuts.configure(keys)
+        settingsWindow.refresh()
     }
 
     private func setLevel(_ v: Double) {
@@ -642,11 +644,16 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         Settings.keysBelowZero = enabled
         if enabled { AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary) }
         syncBrightnessKeys()
+        settingsWindow.refresh()
     }
 
     func setShortcuts(_ enabled: Bool) {
         Settings.shortcutsOff = !enabled
         registerShortcuts()
+    }
+
+    private func showSettings(_ page: SettingsPage? = nil) {
+        settingsWindow.show(page, app: self)
     }
 
     // MARK: Menu
@@ -754,6 +761,9 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         item.submenu = options
         menu.addItem(item)
         menu.addItem(.separator())
+        let settings = ActionItem("Settings…") { [weak self] in self?.showSettings() }
+        settings.keyEquivalent = ","
+        menu.addItem(settings)
         let quit = ActionItem("Quit Dusk") { NSApp.terminate(nil) }
         quit.keyEquivalent = "q"
         menu.addItem(quit)
