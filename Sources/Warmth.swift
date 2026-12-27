@@ -21,7 +21,7 @@ struct RGB: Equatable {
 
 /// When it is day, evening or bedtime, and how warm each should be. All times are minutes after local midnight.
 struct Schedule {
-    enum Phase: String { case day = "Daytime", evening = "Evening", bedtime = "Bedtime" }
+    enum Phase: String, CaseIterable { case day = "Daytime", evening = "Evening", bedtime = "Bedtime" }
 
     var temperatures: [Phase: Double] = [.day: 6500, .evening: 3400, .bedtime: 1900]
     var wake = 480.0
@@ -126,11 +126,11 @@ final class Warmth: ObservableObject {
     var phase: Schedule.Phase { schedule.phase(Self.minutes()) }
     var kelvin: Double { goal }
 
-    /// Dragging the slider sets the temperature for the current part of the day.
-    func set(_ k: Double) {
-        let p = phase, value = min(Self.range.upperBound, max(Self.range.lowerBound, k))
+    func set(_ k: Double, for phase: Schedule.Phase? = nil) {
+        let p = phase ?? self.phase
+        let value = min(Self.range.upperBound, max(Self.range.lowerBound, k))
         Self.d.set(value, forKey: "temp." + p.rawValue)
-        held = (p, value)
+        held = phase == nil ? (p, value) : nil
         update(gently: false)
     }
 
