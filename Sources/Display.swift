@@ -23,7 +23,9 @@ final class Display {
 
     private var ddcBrightness = 0.5
     private var restoreLevel: Double?
-    private var baseline: (r: [CGGammaValue], g: [CGGammaValue], b: [CGGammaValue])?
+    private var colour = ColourTable()
+    private var warmth: RGB?
+    private var yieldingColour = false
     private var shade: NSWindow?, black: NSWindow?, face: NSWindow?
     private var beforeFace: (level: Double, contrast: Double?)?
 
@@ -171,31 +173,56 @@ final class Display {
 
     // MARK: Colour table
 
-    private(set) var tint: RGB?
+    struct ColourTable {
+        typealias Channels = (r: [CGGammaValue], g: [CGGammaValue], b: [CGGammaValue])
+        var baseline: Channels?
+        private(set) var tint: RGB?
 
-    /// Multiplies each screen's own colour table, so its calibration is kept. nil puts it back.
-    static func setTint(_ tint: RGB?, on displays: [Display]) {
-        if tint != nil, displays.contains(where: { $0.baseline == nil }) {
-            CGDisplayRestoreColorSyncSettings()   // resets every screen, so all are read again
-            displays.forEach { $0.baseline = gamma($0.id); $0.tint = nil }
-        }
-        for d in displays where d.tint != tint {
-            guard let b = d.baseline else { continue }
-            let t = tint ?? RGB(r: 1, g: 1, b: 1)
-            CGSetDisplayTransferByTable(d.id, UInt32(b.r.count), b.r.map { $0 * t.r }, b.g.map { $0 * t.g }, b.b.map { $0 * t.b })
-            d.tint = tint
-            if tint == nil { d.baseline = nil }
+
+        mutating func apply(_ target: RGB?, write: (Channels) -> CGError) -> Bool {
+            guard target != tint else { return true }
+            guard let b = baseline else { return false }
+            let t = target ?? RGB(r: 1, g: 1, b: 1)
+            let table: Channels = (b.r.map { $0 * t.r }, b.g.map { $0 * t.g }, b.b.map { $0 * t.b })
+            guard write(table) == .success else { return false }
+            tint = target
+            if target == nil { baseline = nil }
+            return true
         }
     }
 
-    /// Lets go without writing anything, because another app owns the table now.
-    func forgetTint() { tint = nil; baseline = nil }
+    private func renderColour() -> Bool {
+        guard !yieldingColour else { return true }
+        if colour.baseline == nil && warmth != nil { colour.baseline = Self.gamma(id) }
+        let screenID = id
+        return colour.apply(warmth) { table in
+            CGSetDisplayTransferByTable(screenID, UInt32(table.r.count), table.r, table.g, table.b)
+        }
+    }
+
+    @discardableResult
+    static func setTint(_ tint: RGB?, on displays: [Display]) -> Bool {
+        var success = true
+        for d in displays {
+            d.yieldingColour = false
+            d.warmth = tint
+            if !d.renderColour() { success = false }
+        }
+        return success
+    }
+
+    func forgetTint() {
+        yieldingColour = true
+        colour = ColourTable()
+        warmth = nil
+        _ = renderColour()
+    }
 
     static func gamma(_ id: CGDirectDisplayID) -> (r: [CGGammaValue], g: [CGGammaValue], b: [CGGammaValue])? {
         let size = CGDisplayGammaTableCapacity(id)
         guard size > 0 else { return nil }
         var r = [CGGammaValue](repeating: 0, count: Int(size)), g = r, b = r, n: UInt32 = 0
-        guard CGGetDisplayTransferByTable(id, size, &r, &g, &b, &n) == .success, n > 0 else { return nil }
+        guard CGGetDisplayTransferByTable(id, size, &r, &g, &b, &n) == .success, n > 1, r[Int(n)-1] > 0 else { return nil }
         return (Array(r.prefix(Int(n))), Array(g.prefix(Int(n))), Array(b.prefix(Int(n))))
     }
 
@@ -257,7 +284,7 @@ final class Display {
         endFaceLight()
         dim = 0
         close(&shade)
-        Self.setTint(nil, on: [self])
+        if !yieldingColour { Self.setTint(nil, on: [self]) }
     }
 
     private func close(_ w: inout NSWindow?) { w?.close(); w = nil }
