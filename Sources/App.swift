@@ -623,15 +623,23 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let status = warmth.phase.rawValue
         menu.addItem(.sectionHeader(title: "Warmth · " + status))
         if warmth.colourError && !warmth.fluxIsOpen { menu.addItem(.sectionHeader(title: "Color unavailable on a display")) }
+        let controls = NSMenu(title: "Schedule & Effects")
         if warmth.fluxIsOpen, let flux = Warmth.fluxApp {
             menu.addItem(ActionItem("Switch From f.lux to Dusk") { flux.terminate() })   // Dusk takes over as soon as it quits
         } else {
             if warmth.editable {
                 slider("Warmth", warmth.kelvin, Warmth.range, { $0 < 3000 ? "flame" : $0 < 5500 ? "sunset" : "sun.max" }, { "\(Int(($0 / 50).rounded()) * 50)K" }) { [weak self] in self?.warmth.set($0) }
             }
-            menu.addItem(ActionItem("Warm in the Evening", on: warmth.enabled) { [weak self] in self?.warmth.enabled.toggle() })
-            if warmth.enabled { menu.addItem(ActionItem("Pause for an Hour", on: warmth.pausedUntil != nil) { [weak self] in self?.warmth.togglePause() }) }
+            controls.addItem(ActionItem("Warm in the Evening", on: warmth.enabled) { [weak self] in self?.warmth.enabled.toggle() })
+            if let end = warmth.pausedUntil {
+                menu.addItem(ActionItem("Resume Warmth (paused until " + end.formatted(date: .omitted, time: .shortened) + ")") { [weak self] in self?.warmth.pause(until: nil) })
+            } else if warmth.enabled {
+                controls.addItem(ActionItem("Pause for an Hour") { [weak self] in self?.warmth.pause(until: Date() + 3600) })
+            }
         }
+        let warmthItem = NSMenuItem(title: controls.title, action: nil, keyEquivalent: "")
+        warmthItem.submenu = controls
+        menu.addItem(warmthItem)
         menu.addItem(.separator())
         menu.addItem(ActionItem("Night Shift", on: Tint.nightShift, shortcut: "⌃⌘7") { Tint.nightShift.toggle() })
         if Tint.trueToneSupported { menu.addItem(ActionItem("True Tone", on: Tint.trueTone, shortcut: "⌃⌘8") { Tint.trueTone.toggle() }) }

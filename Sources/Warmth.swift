@@ -136,7 +136,11 @@ final class Warmth: ObservableObject {
         update(gently: false)
     }
 
-    func togglePause() { pausedUntil = pausedUntil == nil ? Date() + 3600 : nil; update() }
+    func pause(until date: Date?) {
+        clearOverrides()
+        pausedUntil = date
+        update()
+    }
 
     private func clearOverrides() {
         pausedUntil = nil
