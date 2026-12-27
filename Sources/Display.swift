@@ -221,8 +221,8 @@ final class Display {
         close(&black)
         let previous = restoreLevel ?? 0.5
         restoreLevel = nil
-        setHardware(max(0, previous))   // always: the backlight is off, and sub-zero levels need it lit
-        if dim >= 1 { apply(Self.darkestLit) }
+        if previous < 0 { setHardware(0) }
+        apply(max(Self.darkestLit, previous))
     }
 
     var isFaceLit: Bool { face != nil }
