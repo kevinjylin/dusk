@@ -477,7 +477,7 @@ final class ActionItem: NSMenuItem {
 
 final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let status = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-    private let hotKeys = HotKeys()
+    let shortcuts = Shortcuts()
     lazy var presets = Presets(automation, warmth)
     private let brightnessKeys = BrightnessKeys(), hud = HUD()
     let warmth = Warmth()
@@ -580,21 +580,23 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func registerShortcuts() {
-        guard !Settings.shortcutsOff else { return hotKeys.set([]) }
         let cmd = cmdKey, ctrlCmd = cmdKey | controlKey, optCmd = cmdKey | optionKey
-        func key(_ code: Int, _ mods: Int, repeats: Bool = false, _ run: @escaping () -> Void) -> HotKeys.Key { .init(code: code, mods: mods, repeats: repeats, action: run) }
+        func key(_ title: String, _ code: Int, _ mods: Int, _ label: String, repeats: Bool = false,
+                 _ run: @escaping () -> Void) -> Shortcuts.Entry {
+            .init(id: title, title: title, standard: Chord(code: code, mods: mods, key: label), repeats: repeats, action: run)
+        }
         var keys = [
-            key(kVK_F1, cmd, repeats: true) { [weak self] in self?.step(-1) },
-            key(kVK_F2, cmd, repeats: true) { [weak self] in self?.step(1) },
-            key(kVK_F1, optCmd, repeats: true) { [weak self] in self?.step(-1, fine: true) },
-            key(kVK_F2, optCmd, repeats: true) { [weak self] in self?.step(1, fine: true) },
-            key(kVK_ANSI_5, ctrlCmd) { [weak self] in self?.target?.toggleFaceLight() },
-            key(kVK_ANSI_6, ctrlCmd) { [weak self] in self?.target?.toggleBlackOut() },
-            key(kVK_ANSI_7, ctrlCmd) { [weak self] in Tint.nightShift.toggle(); self?.hud.show("Night Shift " + (Tint.nightShift ? "on" : "off"), symbol: "lightbulb.fill", on: self?.target?.screen) },
-            key(kVK_ANSI_8, ctrlCmd) { [weak self] in Tint.trueTone.toggle(); self?.hud.show("True Tone " + (Tint.trueTone ? "on" : "off"), symbol: "circle.lefthalf.filled", on: self?.target?.screen) },
+            key("Darker", kVK_F1, cmd, "F1", repeats: true) { [weak self] in self?.step(-1) },
+            key("Brighter", kVK_F2, cmd, "F2", repeats: true) { [weak self] in self?.step(1) },
+            key("Darker (fine)", kVK_F1, optCmd, "F1", repeats: true) { [weak self] in self?.step(-1, fine: true) },
+            key("Brighter (fine)", kVK_F2, optCmd, "F2", repeats: true) { [weak self] in self?.step(1, fine: true) },
+            key("FaceLight", kVK_ANSI_5, ctrlCmd, "5") { [weak self] in self?.target?.toggleFaceLight() },
+            key("BlackOut", kVK_ANSI_6, ctrlCmd, "6") { [weak self] in self?.target?.toggleBlackOut() },
+            key("Night Shift", kVK_ANSI_7, ctrlCmd, "7") { [weak self] in Tint.nightShift.toggle(); self?.hud.show("Night Shift " + (Tint.nightShift ? "on" : "off"), symbol: "lightbulb.fill", on: self?.target?.screen) },
+            key("True Tone", kVK_ANSI_8, ctrlCmd, "8") { [weak self] in Tint.trueTone.toggle(); self?.hud.show("True Tone " + (Tint.trueTone ? "on" : "off"), symbol: "circle.lefthalf.filled", on: self?.target?.screen) },
         ]
         for (code, value) in zip([kVK_ANSI_0, kVK_ANSI_1, kVK_ANSI_2, kVK_ANSI_3, kVK_ANSI_4], [0, 0.25, 0.5, 0.75, 1]) {
-            keys.append(key(code, ctrlCmd) { [weak self] in self?.setLevel(value) })
+            keys.append(key("Brightness " + percent(value), code, ctrlCmd, String(Int(value * 4))) { [weak self] in self?.setLevel(value) })
         }
         if displays.contains(where: \.hasDDC) {   // only claim these when a monitor can use them
             func nudge(_ name: String, _ get: @escaping (Display) -> Double?, _ set: @escaping (Display, Double) -> Void, _ delta: Double) -> () -> Void {
@@ -605,13 +607,13 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 }
             }
             keys += [
-                key(kVK_F11, cmd, repeats: true, nudge("Volume", { $0.volume }, { $0.setVolume($1) }, -1.0 / 16)),
-                key(kVK_F12, cmd, repeats: true, nudge("Volume", { $0.volume }, { $0.setVolume($1) }, 1.0 / 16)),
-                key(kVK_F1, cmd | shiftKey, repeats: true, nudge("Contrast", { $0.contrast }, { $0.setContrast($1) }, -1.0 / 16)),
-                key(kVK_F2, cmd | shiftKey, repeats: true, nudge("Contrast", { $0.contrast }, { $0.setContrast($1) }, 1.0 / 16)),
+                key("Volume down", kVK_F11, cmd, "F11", repeats: true, nudge("Volume", { $0.volume }, { $0.setVolume($1) }, -1.0 / 16)),
+                key("Volume up", kVK_F12, cmd, "F12", repeats: true, nudge("Volume", { $0.volume }, { $0.setVolume($1) }, 1.0 / 16)),
+                key("Contrast down", kVK_F1, cmd | shiftKey, "F1", repeats: true, nudge("Contrast", { $0.contrast }, { $0.setContrast($1) }, -1.0 / 16)),
+                key("Contrast up", kVK_F2, cmd | shiftKey, "F2", repeats: true, nudge("Contrast", { $0.contrast }, { $0.setContrast($1) }, 1.0 / 16)),
             ]
         }
-        hotKeys.set(keys)
+        shortcuts.configure(keys)
     }
 
     private func setLevel(_ v: Double) {
@@ -619,6 +621,17 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         d.glide(to: v)
         automation.manualStep(d)
         hud.show(brightness: d)
+    }
+
+    func setBrightnessKeys(_ enabled: Bool) {
+        Settings.keysBelowZero = enabled
+        if enabled { AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary) }
+        syncBrightnessKeys()
+    }
+
+    func setShortcuts(_ enabled: Bool) {
+        Settings.shortcutsOff = !enabled
+        registerShortcuts()
     }
 
     // MARK: Menu
@@ -650,8 +663,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     d.boosting ? d.stopBoost() : d.startBoost()
                 })
             }
-            menu.addItem(ActionItem("BlackOut", on: d.isBlackedOut, shortcut: "⌃⌘6") { d.toggleBlackOut() })
-            menu.addItem(ActionItem("FaceLight", on: d.isFaceLit, shortcut: "⌃⌘5") { d.toggleFaceLight() })
+            menu.addItem(ActionItem("BlackOut", on: d.isBlackedOut, shortcut: shortcuts.badge("BlackOut")) { d.toggleBlackOut() })
+            menu.addItem(ActionItem("FaceLight", on: d.isFaceLit, shortcut: shortcuts.badge("FaceLight")) { d.toggleFaceLight() })
             menu.addItem(.separator())
         }
         let status = warmth.exception.map { "Paused for " + $0 } ?? warmth.effect?.rawValue ?? (warmth.presetKelvin != nil ? "Preset" : warmth.phase.rawValue)
@@ -694,11 +707,11 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         warmthItem.submenu = controls
         menu.addItem(warmthItem)
         menu.addItem(.separator())
-        menu.addItem(ActionItem("Night Shift", on: Tint.nightShift, shortcut: "⌃⌘7") { Tint.nightShift.toggle() })
-        if Tint.trueToneSupported { menu.addItem(ActionItem("True Tone", on: Tint.trueTone, shortcut: "⌃⌘8") { Tint.trueTone.toggle() }) }
+        menu.addItem(ActionItem("Night Shift", on: Tint.nightShift, shortcut: shortcuts.badge("Night Shift")) { Tint.nightShift.toggle() })
+        if Tint.trueToneSupported { menu.addItem(ActionItem("True Tone", on: Tint.trueTone, shortcut: shortcuts.badge("True Tone")) { Tint.trueTone.toggle() }) }
         menu.addItem(.separator())
 
-        presets.menu(in: menu)
+        presets.menu(in: menu, badge: shortcuts.badge)
         if presets.active == nil { automation.menu(in: menu, warmth: warmth) }
         else { menu.addItem(ActionItem("Resume Automation") { [weak self] in self?.presets.apply(nil) }) }
         let options = NSMenu()
@@ -706,11 +719,9 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         options.addItem(ActionItem("Open at Login", on: login.status == .enabled) {
             do { login.status == .enabled ? try login.unregister() : try login.register() } catch { NSAlert(error: error).runModal() }
         })
-        options.addItem(ActionItem("Global Shortcuts", on: !Settings.shortcutsOff) { [weak self] in Settings.shortcutsOff.toggle(); self?.registerShortcuts() })
+        options.addItem(ActionItem("Global Shortcuts", on: !Settings.shortcutsOff) { [weak self] in self?.setShortcuts(Settings.shortcutsOff) })
         options.addItem(ActionItem("Dusk Handles Brightness Keys", on: Settings.keysBelowZero) { [weak self] in
-            Settings.keysBelowZero.toggle()
-            if Settings.keysBelowZero { AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary) }
-            self?.syncBrightnessKeys()
+            self?.setBrightnessKeys(!Settings.keysBelowZero)
         })
         let defaults = UserDefaults.standard
         options.addItem(ActionItem("Use Overlay Instead of Black-Point Dimming", on: defaults.bool(forKey: "overlayOnly")) { [weak self] in

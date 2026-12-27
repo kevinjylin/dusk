@@ -93,13 +93,13 @@ final class Presets: ObservableObject {
         }
     }
 
-    func menu(in parent: NSMenu) {
+    func menu(in parent: NSMenu, badge: (String) -> String) {
         let menu = parent.branch("Display Presets")
         if active != nil {
             menu.addItem(ActionItem("Resume Previous Settings") { [weak self] in self?.apply(nil) })
         }
         for item in items {
-            menu.addItem(ActionItem(item.name, on: item.id == active) { [weak self] in self?.apply(item) })
+            menu.addItem(ActionItem(item.name, on: item.id == active, shortcut: badge(item.id)) { [weak self] in self?.apply(item) })
         }
         menu.addItem(.separator())
         menu.addItem(ActionItem("Save Current Settings…") { [weak self] in self?.save() })
