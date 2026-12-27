@@ -500,6 +500,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         warmth.displays = { [weak self] in self?.displays ?? [] }
         displaysChanged()
         warmth.locationChanged = { [weak self] in self?.automation.tick() }
+        presets.changed = { [weak self] in self?.registerShortcuts() }
         warmth.start()
         automation.screens = { [weak self] in self?.displays ?? [] }
         Display.blackOutChanged = { [weak self] in self?.monitorRecovery() }
@@ -613,6 +614,20 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 key("Contrast up", kVK_F2, cmd | shiftKey, "F2", repeats: true, nudge("Contrast", { $0.contrast }, { $0.setContrast($1) }, 1.0 / 16)),
             ]
         }
+        for mode in [Warmth.Effect.movie, .darkroom] {
+            keys.append(.init(id: mode.rawValue, title: mode.rawValue + " Mode", standard: .none, repeats: false) { [weak self] in
+                self?.warmth.toggle(mode)
+            })
+        }
+        keys.append(.init(id: "Pause", title: "Pause / resume warmth", standard: .none, repeats: false) { [weak self] in
+            guard let self, warmth.enabled || warmth.presetKelvin != nil else { return }
+            warmth.pause(until: warmth.pausedUntil == nil ? Date() + 3600 : nil)
+        })
+        for preset in presets.items {
+            keys.append(.init(id: preset.id, title: "Preset · " + preset.name, standard: .none, repeats: false) { [weak self] in
+                self?.presets.apply(preset)
+            })
+        }
         shortcuts.configure(keys)
     }
 
@@ -681,14 +696,14 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 controls.addItem(ActionItem("Warm in the Evening", on: warmth.enabled) { [weak self] in self?.warmth.enabled.toggle() })
             }
             if let end = warmth.pausedUntil {
-                menu.addItem(ActionItem("Resume Warmth (paused until " + end.formatted(date: .omitted, time: .shortened) + ")") { [weak self] in self?.warmth.pause(until: nil) })
+                menu.addItem(ActionItem("Resume Warmth (paused until " + end.formatted(date: .omitted, time: .shortened) + ")", shortcut: shortcuts.badge("Pause")) { [weak self] in self?.warmth.pause(until: nil) })
             } else if warmth.enabled || warmth.presetKelvin != nil {
-                controls.addItem(ActionItem("Pause for an Hour") { [weak self] in self?.warmth.pause(until: Date() + 3600) })
+                controls.addItem(ActionItem("Pause for an Hour", shortcut: shortcuts.badge("Pause")) { [weak self] in self?.warmth.pause(until: Date() + 3600) })
                 controls.addItem(ActionItem("Pause Until Sunrise") { [weak self] in self?.warmth.pauseUntilSunrise() })
             }
             if controls.numberOfItems > 0 { controls.addItem(.separator()) }
             for mode in [Warmth.Effect.movie, .darkroom] {
-                controls.addItem(ActionItem(mode == .movie ? "Movie Mode · 2½ Hours" : "Darkroom Mode", on: warmth.effect == mode) { [weak self] in self?.warmth.toggle(mode) })
+                controls.addItem(ActionItem(mode == .movie ? "Movie Mode · 2½ Hours" : "Darkroom Mode", on: warmth.effect == mode, shortcut: shortcuts.badge(mode.rawValue)) { [weak self] in self?.warmth.toggle(mode) })
             }
         }
         if controls.numberOfItems > 0 { controls.addItem(.separator()) }

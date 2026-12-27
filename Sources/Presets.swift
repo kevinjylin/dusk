@@ -64,6 +64,7 @@ final class Presets: ObservableObject {
     @Published private(set) var active: String?
     private let automation: Automation
     private let warmth: Warmth
+    var changed: () -> Void = {}
 
     init(_ automation: Automation, _ warmth: Warmth) {
         self.automation = automation
@@ -116,6 +117,7 @@ final class Presets: ObservableObject {
     func remove(_ item: DisplayPreset) {
         if active == item.id { apply(nil) }
         items.removeAll { $0.id == item.id }
+        changed()
     }
 
     func save() {
@@ -136,7 +138,8 @@ final class Presets: ObservableObject {
                 continue
             }
             items.append(DisplayPreset(id: UUID().uuidString, name: name, screens: DisplayPreset.capture(automation.screens()), kelvin: warmth.kelvin))
-                return
+            changed()
+            return
         }
     }
 }
