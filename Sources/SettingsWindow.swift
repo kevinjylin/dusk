@@ -2,12 +2,13 @@ import SwiftUI
 import ServiceManagement
 
 enum SettingsPage: String, CaseIterable {
-    case general = "General"
+    case general = "General", warmth = "Warmth"
 
     var identifier: NSToolbarItem.Identifier { .init(rawValue) }
 
     var symbol: String {
         switch self {
+        case .warmth: "sun.horizon"
         case .general: "gearshape"
         }
     }
@@ -16,12 +17,13 @@ enum SettingsPage: String, CaseIterable {
 /// The window owns the settings views. The menu and the views edit the same
 /// controllers, so there is no second settings store or background refresh loop.
 final class SettingsWindow: NSObject, NSWindowDelegate, NSToolbarDelegate, ObservableObject {
-    @Published var page: SettingsPage = .general {
+    @Published var page: SettingsPage = .warmth {
         didSet {
             window?.toolbar?.selectedItemIdentifier = page.identifier
         }
     }
     private(set) var window: NSWindow?
+    private var cleanup: (() -> Void)?
 
     func show(_ selection: SettingsPage?, app: App) {
         if let selection { page = selection }
@@ -46,6 +48,9 @@ final class SettingsWindow: NSObject, NSWindowDelegate, NSToolbarDelegate, Obser
             panel.setFrameAutosaveName("DuskPreferences")
             panel.initialFirstResponder = host
             window = panel
+            cleanup = { [weak app] in
+                app?.warmth.stopPreview()
+            }
         }
         NSApp.activate(ignoringOtherApps: true)
         if window?.isMiniaturized == true { window?.deminiaturize(nil) }
@@ -85,7 +90,10 @@ final class SettingsWindow: NSObject, NSWindowDelegate, NSToolbarDelegate, Obser
         }
     }
     func windowDidBecomeKey(_ notification: Notification) { refresh() }
+    func windowDidResignKey(_ notification: Notification) { cleanup?() }
     func windowWillClose(_ notification: Notification) {
+        cleanup?()
+        cleanup = nil
         window?.contentView = nil
         window = nil
     }
@@ -122,11 +130,15 @@ struct SettingsView: View {
     var body: some View {
         Form {
             switch navigation.page {
+            case .warmth: WarmthPanel(warmth: app.warmth)
             case .general: generalPage
             }
         }
         .formStyle(.grouped)
         .id(navigation.page)
+        .onChange(of: navigation.page) { _, _ in
+            app.warmth.stopPreview()
+        }
     }
 }
 

@@ -725,6 +725,9 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 warmth.excluded[id] = warmth.excluded[id] == nil ? name : nil
             })
         }
+        controls.addItem(ActionItem("Warmth Settings…") { [weak self] in
+            self?.showSettings(.warmth)
+        })
         let warmthItem = NSMenuItem(title: controls.title, action: nil, keyEquivalent: "")
         warmthItem.submenu = controls
         menu.addItem(warmthItem)
@@ -750,13 +753,6 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             defaults.set(!defaults.bool(forKey: "overlayOnly"), forKey: "overlayOnly")
             self?.displays.forEach { $0.applyDim() }
         })
-        let wake = NSMenu(), wakeItem = NSMenuItem(title: "Wake Time", action: nil, keyEquivalent: "")
-        for half in 8...24 {
-            let m = Double(half * 30), h = half / 2
-            wake.addItem(ActionItem("\((h + 11) % 12 + 1):\(half % 2 == 0 ? "00" : "30") \(h < 12 ? "AM" : "PM")", on: warmth.wake == m) { [weak self] in self?.warmth.wake = m })
-        }
-        wakeItem.submenu = wake
-        options.addItem(wakeItem)
         let item = NSMenuItem(title: "Options", action: nil, keyEquivalent: "")
         item.submenu = options
         menu.addItem(item)
