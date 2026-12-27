@@ -6,7 +6,7 @@
 
 <p align="center">
   <strong>Your Mac's screen, just right at any hour.</strong><br>
-  Dimmer than the minimum. Warmer after sunset. Free.
+  Dimmer than the minimum. Warmer after sunset. Free and open source.
 </p>
 
 <p align="center">
@@ -22,7 +22,7 @@
 </picture>
 </p>
 
-Dusk is a small menu bar app that takes care of your screen's light. It has the brightness features [Lunar](https://lunar.fyi) sells as Pro and the evening warmth people use [f.lux](https://justgetflux.com) for, in one place, built to look and act like part of macOS.
+Dusk is a small, open source menu bar app that takes care of your screen's light. It has the brightness features [Lunar](https://lunar.fyi) sells as Pro and the evening warmth people use [f.lux](https://justgetflux.com) for, in one place, built to look and act like part of macOS.
 
 No account. No subscription. No daily limit. It never goes online.
 
@@ -133,5 +133,6 @@ Dusk is young. So far it has run on one Mac, a MacBook Air (M5) with macOS 27.3.
 ---
 
 <p align="center">
+  <sub>Open source under the <a href="LICENSE">MIT License</a>.</sub><br>
   <sub>Dusk is an independent project. It isn't affiliated with Lunar or f.lux and contains no code from either.</sub>
 </p>
