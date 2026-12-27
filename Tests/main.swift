@@ -134,6 +134,64 @@ let copy = try JSONDecoder().decode(DisplayPreset.self, from: JSONEncoder().enco
 precondition(copy.kelvin == 2800 && copy.screens["a"]?.brightness == -0.5 && copy.screens["a"]?.volume == nil && copy.screens["b"]?.volume == 0.3)
 print("Passed composed dimming, Movie, Darkroom, adaptive learning, preset and sunrise checks")
 
+if CommandLine.arguments.contains("--offscreen") {
+    let warmth = Warmth()
+    let defaults = UserDefaults.standard
+    let keys = ["shortcuts.v1", "warmthOff", "temp.Daytime", "temp.Evening", "temp.Bedtime", "skipFullscreen", "warmthExceptions"]
+    let originals = keys.map { defaults.object(forKey: $0) }
+    defer { for (key, old) in zip(keys, originals) { defaults.set(old, forKey: key) } }
+    keys.forEach { defaults.removeObject(forKey: $0) }
+    warmth.set(6000, for: .day)
+    warmth.set(3300, for: .evening)
+    warmth.set(1600, for: .bedtime)
+    precondition(warmth.schedule.temperatures == [.day:6000, .evening:3300, .bedtime:1600])
+    warmth.usePreset(3900)
+    warmth.togglePreview()
+    RunLoop.main.run(until: Date() + 0.12)
+    precondition((warmth.preview ?? 0) > 0)
+    warmth.stopPreview()
+    precondition(warmth.preview == nil && warmth.kelvin == 3900)
+    warmth.toggle(.movie)
+    precondition(warmth.effect == .movie && warmth.kelvin == 4500)
+    warmth.toggle(.darkroom)
+    precondition(warmth.effect == .darkroom && warmth.kelvin == 6500)
+    warmth.pause(until: Date() + 60)
+    precondition(warmth.effect == nil && warmth.suspended && warmth.kelvin == 6500)
+    warmth.pause(until: Date() - 1)
+    precondition(!warmth.suspended && warmth.kelvin == 3900)
+    warmth.usePreset(nil)
+    precondition(warmth.editable)
+    warmth.enabled = false
+    warmth.toggle(.movie)
+    precondition(warmth.running && !warmth.enabled)
+    warmth.toggle(.movie)
+    precondition(!warmth.running)
+    warmth.enabled = true
+    warmth.pause(until: Date() + 1800)
+    let paused = warmth.pausedUntil
+    warmth.usePreset(2700)
+    warmth.usePreset(4300)
+    precondition(warmth.kelvin == 4300)
+    warmth.usePreset(nil)
+    precondition(warmth.pausedUntil == paused && warmth.kelvin == 6500)
+    warmth.pause(until: nil)
+    if CommandLine.arguments.contains("--preview") {
+        warmth.usePreset(3450)
+        warmth.togglePreview()
+        RunLoop.main.run(until: Date() + 12.8)
+        precondition(warmth.preview == nil && warmth.kelvin == 3450)
+        warmth.usePreset(nil)
+        print("Passed full 12-second preview and automatic return")
+    }
+    if let app = NSWorkspace.shared.frontmostApplication, let id = app.bundleIdentifier {
+        warmth.excluded = [id: "Fixture"]
+        precondition(warmth.exception == "Fixture" && warmth.kelvin == 6500)
+        warmth.excluded = [:]
+        precondition(warmth.exception == nil)
+    }
+    print("Passed phase editing, preview, pause, effects, and exceptions checks")
+}
+
 // Optional live test. Touch only a neutral main display and restore its exact table
 // before evaluating assertions. No brightness, Night Shift or True Tone changes.
 if CommandLine.arguments.contains("--gamma") {
