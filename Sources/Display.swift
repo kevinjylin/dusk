@@ -27,7 +27,7 @@ final class Display {
     private var colour = ColourTable()
     private var dimRetry: Timer?
     private var warmth: RGB?
-    private var yieldingColour = false
+    private var movie = false, yieldingColour = false
     private(set) var usingGammaDim = false
     private var shade: NSWindow?, black: NSWindow?, face: NSWindow?
     private var keyboard: KeyboardLight?
@@ -217,23 +217,29 @@ final class Display {
         private(set) var tint: RGB?
 
         private(set) var gain: Float = 1
+        private(set) var movie = false
 
-        /// Scale the calibrated endpoints toward black.
-        static func channel(_ values: [Float], scale: Float, gain: Float) -> [Float] {
-            values.map { $0 * gain * scale }
+        // Scale the calibrated endpoints toward black. In Movie mode taper the tint
+        // toward zero in shadows, keeping the curve monotonic even in the blue channel.
+        static func channel(_ values: [Float], scale: Float, gain: Float, movie: Bool) -> [Float] {
+            values.map { x in
+                let weight = movie ? x * x : 1
+                return x * gain * (1 - (1 - scale) * weight)
+            }
         }
 
-        mutating func apply(_ target: RGB?, gain: Float = 1,
+        mutating func apply(_ target: RGB?, gain: Float = 1, movie: Bool = false,
                             write: (Channels) -> CGError) -> Bool {
-            guard target != tint || gain != self.gain else { return true }
+            guard target != tint || gain != self.gain || movie != self.movie else { return true }
             guard let b = baseline else { return false }
             let t = target ?? RGB(r: 1, g: 1, b: 1)
-            let table: Channels = (Self.channel(b.r, scale: t.r, gain: gain),
-                                   Self.channel(b.g, scale: t.g, gain: gain),
-                                   Self.channel(b.b, scale: t.b, gain: gain))
+            let table: Channels = (Self.channel(b.r, scale: t.r, gain: gain, movie: movie),
+                                   Self.channel(b.g, scale: t.g, gain: gain, movie: movie),
+                                   Self.channel(b.b, scale: t.b, gain: gain, movie: movie))
             guard write(table) == .success else { return false }
             tint = target
             self.gain = gain
+            self.movie = movie
             if target == nil && gain == 1 { baseline = nil }
             return true
         }
@@ -248,7 +254,7 @@ final class Display {
             colour.baseline = Self.gamma(id)
         }
         let screenID = id
-        let ok = colour.apply(warmth, gain: gain) { table in
+        let ok = colour.apply(warmth, gain: gain, movie: movie) { table in
             CGSetDisplayTransferByTable(screenID, UInt32(table.r.count), table.r, table.g, table.b)
         }
         usingGammaDim = colour.gain < 1
@@ -256,11 +262,12 @@ final class Display {
     }
 
     @discardableResult
-    static func setTint(_ tint: RGB?, on displays: [Display]) -> Bool {
+    static func setTint(_ tint: RGB?, on displays: [Display], movie: Bool = false) -> Bool {
         var success = true
         for d in displays {
             d.yieldingColour = false
             d.warmth = tint
+            d.movie = movie
             if !d.renderColour() { success = false }
         }
         return success
@@ -270,6 +277,7 @@ final class Display {
         yieldingColour = true
         colour = ColourTable()
         warmth = nil
+        movie = false
         _ = renderColour()
     }
 
@@ -279,7 +287,7 @@ final class Display {
         guard !yieldingColour, let base = colour.baseline, let live = Self.gamma(id) else { return }
         let t = colour.tint ?? RGB(r: 1, g: 1, b: 1)
         func matches(_ old: [Float], _ current: [Float], _ scale: Float) -> Bool {
-            let expected = ColourTable.channel(old, scale: scale, gain: colour.gain)
+            let expected = ColourTable.channel(old, scale: scale, gain: colour.gain, movie: colour.movie)
             return expected.count == current.count && zip(expected, current).allSatisfy { abs($0 - $1) < 0.003 }
         }
         if !matches(base.r, live.r, t.r) || !matches(base.g, live.g, t.g) || !matches(base.b, live.b, t.b) {

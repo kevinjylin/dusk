@@ -653,7 +653,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             menu.addItem(ActionItem("FaceLight", on: d.isFaceLit, shortcut: "⌃⌘5") { d.toggleFaceLight() })
             menu.addItem(.separator())
         }
-        let status = warmth.phase.rawValue
+        let status = warmth.effect?.rawValue ?? warmth.phase.rawValue
         menu.addItem(.sectionHeader(title: "Warmth · " + status))
         if warmth.colourError && !warmth.fluxIsOpen { menu.addItem(.sectionHeader(title: "Color unavailable on a display")) }
         let controls = NSMenu(title: "Schedule & Effects")
@@ -669,6 +669,10 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             } else if warmth.enabled {
                 controls.addItem(ActionItem("Pause for an Hour") { [weak self] in self?.warmth.pause(until: Date() + 3600) })
                 controls.addItem(ActionItem("Pause Until Sunrise") { [weak self] in self?.warmth.pauseUntilSunrise() })
+            }
+            if controls.numberOfItems > 0 { controls.addItem(.separator()) }
+            for mode in [Warmth.Effect.movie] {
+                controls.addItem(ActionItem("Movie Mode · 2½ Hours", on: warmth.effect == mode) { [weak self] in self?.warmth.toggle(mode) })
             }
         }
         let warmthItem = NSMenuItem(title: controls.title, action: nil, keyEquivalent: "")

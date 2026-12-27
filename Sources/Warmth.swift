@@ -61,13 +61,17 @@ final class Warmth: ObservableObject {
     private static let flux = "org.herf.Flux", d = UserDefaults.standard
 
     var displays: () -> [Display] = { [] }
+    enum Effect: String { case movie = "Movie" }
+    @Published private(set) var effect: Effect?
     @Published private(set) var pausedUntil: Date?
     @Published private(set) var colourError = false
+    private var movieEnd: Date?
     private var deadline: Timer?
     private var observing = false
+    private var outputMovie = false
     var suspended: Bool { pausedUntil != nil }
-    var running: Bool { enabled }
-    var editable: Bool { enabled && !suspended && !fluxIsOpen }
+    var running: Bool { enabled || effect != nil }
+    var editable: Bool { enabled && !suspended && effect == nil && !fluxIsOpen }
     var location: [Double]? { Self.d.array(forKey: "location") as? [Double] }
     var locationChanged: () -> Void = {}
     func setLocation(_ coordinates: [Double]?) {
@@ -167,13 +171,26 @@ final class Warmth: ObservableObject {
     }
 
     private func clearOverrides() {
+        effect = nil
+        movieEnd = nil
         pausedUntil = nil
+    }
+
+    func toggle(_ mode: Effect) {
+        guard !fluxIsOpen else { return }
+        let activate = effect != mode
+        clearOverrides()
+        if activate {
+            effect = mode
+            if mode == .movie { movieEnd = Date().addingTimeInterval(9000) }
+        }
+        update()
     }
 
     private func scheduleTimers() {
         guard observing else { return }
         deadline?.invalidate()
-        if let end = pausedUntil {
+        if let end = pausedUntil ?? movieEnd {
             let timer = Timer(fire: end, interval: 0, repeats: false) { [weak self] _ in self?.update() }
             RunLoop.main.add(timer, forMode: .common)
             deadline = timer
@@ -190,14 +207,17 @@ final class Warmth: ObservableObject {
     func update(gently: Bool = true) {
         objectWillChange.send()
         if let end = pausedUntil, end <= Date() { pausedUntil = nil }
+        if let end = movieEnd, end <= Date() { movieEnd = nil; effect = nil }
         scheduleTimers()
         guard !fluxIsOpen else { return standAside() }
         let s = schedule, now = Self.minutes()
         if held?.phase != s.phase(now) { held = nil }
         let active = running && !suspended
+        outputMovie = active && effect == .movie
         if !active { goal = 6500 }
+        else if outputMovie { goal = 4500 }
         else { goal = held?.kelvin ?? s.kelvin(now) }
-        if !gently {
+        if !gently || outputMovie {
             stopGlide(); shown = goal; return apply()
         }
         if abs(1e6 / goal - 1e6 / shown) <= 0.05 {
@@ -220,7 +240,7 @@ final class Warmth: ObservableObject {
         retryTimer = nil
         guard !fluxIsOpen else { return }
         let target: RGB? = shown < 6495 ? .kelvin(shown) : nil
-        let ok = Display.setTint(target, on: displays())
+        let ok = Display.setTint(target, on: displays(), movie: outputMovie)
         let failed = !ok
         if colourError != failed { colourError = failed }
         guard !ok,
