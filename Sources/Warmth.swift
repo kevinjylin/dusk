@@ -74,6 +74,10 @@ final class Warmth: ObservableObject {
         get { Self.d.dictionary(forKey: "warmthExceptions") as? [String:String] ?? [:] }
         set { Self.d.set(newValue, forKey: "warmthExceptions"); update() }
     }
+    var skipFullscreen: Bool {
+        get { Self.d.bool(forKey: "skipFullscreen") }
+        set { Self.d.set(newValue, forKey: "skipFullscreen"); update() }
+    }
     var suspended: Bool { pausedUntil != nil || exception != nil }
     var running: Bool { enabled || effect != nil }
     var editable: Bool { enabled && !suspended && effect == nil && !fluxIsOpen }
@@ -108,7 +112,7 @@ final class Warmth: ObservableObject {
         observing = true
         for name in [NSWorkspace.didActivateApplicationNotification, NSWorkspace.activeSpaceDidChangeNotification] {
             NSWorkspace.shared.notificationCenter.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                guard let self, !excluded.isEmpty else { return }
+                guard let self, skipFullscreen || !excluded.isEmpty else { return }
                 update()
             }
         }
@@ -198,10 +202,20 @@ final class Warmth: ObservableObject {
         update()
     }
 
+    static func fullscreen(_ pid: pid_t) -> Bool {
+        let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+        for window in windows where window[kCGWindowOwnerPID as String] as? pid_t == pid && window[kCGWindowLayer as String] as? Int == 0 {
+            guard let bounds = window[kCGWindowBounds as String] as? NSDictionary,
+                  let rect = CGRect(dictionaryRepresentation: bounds) else { continue }
+            return NSScreen.screens.contains { CGDisplayBounds($0.displayID).equalTo(rect) }
+        }
+        return false
+    }
+
     private func activeException() -> String? {
         guard let app = NSWorkspace.shared.frontmostApplication, app.processIdentifier != getpid() else { return nil }
         if let id = app.bundleIdentifier, let name = excluded[id] { return name }
-        return nil
+        return skipFullscreen && effect == nil && Self.fullscreen(app.processIdentifier) ? "Full Screen" : nil
     }
 
     private func scheduleTimers() {
@@ -212,10 +226,11 @@ final class Warmth: ObservableObject {
             RunLoop.main.add(timer, forMode: .common)
             deadline = timer
         }
-        if !running || fluxIsOpen { tick?.invalidate(); tick = nil }
+        let interval: Double = skipFullscreen ? 2 : 60
+        if tick?.timeInterval != interval || !running || fluxIsOpen { tick?.invalidate(); tick = nil }
         if running && !fluxIsOpen && tick == nil {
-            let timer = Timer(timeInterval: 60, repeats: true) { [weak self] _ in self?.update() }
-            timer.tolerance = 12
+            let timer = Timer(timeInterval: interval, repeats: true) { [weak self] _ in self?.update() }
+            timer.tolerance = interval / 5
             RunLoop.main.add(timer, forMode: .common)
             tick = timer
         }
@@ -229,7 +244,7 @@ final class Warmth: ObservableObject {
         guard !fluxIsOpen else { return standAside() }
         let s = schedule, now = Self.minutes()
         if held?.phase != s.phase(now) { held = nil }
-        let reason = running && !excluded.isEmpty ? activeException() : nil
+        let reason = running && (skipFullscreen || !excluded.isEmpty) ? activeException() : nil
         if exception != reason { exception = reason }
         let active = running && !suspended
         outputMovie = active && effect == .movie
