@@ -103,7 +103,10 @@ final class Presets: ObservableObject {
             menu.addItem(ActionItem(item.name, on: item.id == active, shortcut: badge(item.id)) { [weak self] in self?.apply(item) })
         }
         menu.addItem(.separator())
-        menu.addItem(ActionItem("Save Current Settings…") { [weak self] in self?.save() })
+        menu.addItem(ActionItem("Save Current Settings…") { [weak self] in
+            guard let self, let name = Self.askName(taken: items.map(\.name)) else { return }
+            save(name)
+        })
         if !items.isEmpty {
             let remove = menu.branch("Delete Preset")
             for item in items {
@@ -120,7 +123,12 @@ final class Presets: ObservableObject {
         changed()
     }
 
-    func save() {
+    func save(_ name: String) {
+        items.append(DisplayPreset(id: UUID().uuidString, name: name, screens: DisplayPreset.capture(automation.screens()), kelvin: warmth.kelvin))
+        changed()
+    }
+
+    static func askName(taken: [String]) -> String? {
         let alert = NSAlert()
         alert.messageText = "Save display preset"
         alert.informativeText = "Saves brightness, contrast, volume and current warmth. Applying a preset temporarily pauses brightness automation."
@@ -133,13 +141,9 @@ final class Presets: ObservableObject {
         NSApp.activate(ignoringOtherApps: true)
         while alert.runModal() == .alertFirstButtonReturn {
             let name = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !name.isEmpty, !items.contains(where: { $0.name.lowercased() == name.lowercased() }) else {
-                alert.informativeText = "Choose a unique name."
-                continue
-            }
-            items.append(DisplayPreset(id: UUID().uuidString, name: name, screens: DisplayPreset.capture(automation.screens()), kelvin: warmth.kelvin))
-            changed()
-            return
+            if !name.isEmpty, !taken.contains(where: { $0.lowercased() == name.lowercased() }) { return name }
+            alert.informativeText = "Choose a unique name."
         }
+        return nil
     }
 }

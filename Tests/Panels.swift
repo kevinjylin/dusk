@@ -29,8 +29,9 @@ func checkPanels(_ warmth: Warmth) {
         panel.close()
     }
     let app = App()
-    let navigation = SettingsWindow()
     app.shortcuts.configure([a,b])
+    let model = SettingsModel(app.settingsState) { _ in }
+    let navigation = SettingsWindow(model)
     let toolbar = NSToolbar(identifier: "test")
     precondition(navigation.toolbarSelectableItemIdentifiers(toolbar) == SettingsPage.allCases.map(\.identifier))
     for page in SettingsPage.allCases {
@@ -38,7 +39,7 @@ func checkPanels(_ warmth: Warmth) {
         precondition(item.image != nil && item.label == page.rawValue)
         precondition(NSApp.sendAction(item.action!, to: item.target, from: item))
         precondition(navigation.page == page)
-        let view = SettingsView(navigation: navigation, app: app)
+        let view = SettingsView(navigation: navigation, model: model)
         render(view, file: "test-" + page.rawValue.lowercased())
         render(view.environment(\.colorScheme, .dark), file: "test-dark-" + page.rawValue.lowercased())
     }

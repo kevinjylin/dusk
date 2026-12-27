@@ -478,7 +478,7 @@ final class ActionItem: NSMenuItem {
 final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let status = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
     let shortcuts = Shortcuts()
-    private let settingsWindow = SettingsWindow()
+    private lazy var settings = SettingsHost(self)
     lazy var presets = Presets(automation, warmth)
     private let brightnessKeys = BrightnessKeys(), hud = HUD()
     let warmth = Warmth()
@@ -489,11 +489,11 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationDidFinishLaunching(_ note: Notification) {
         updateIcon()
-        Display.dimmingChanged = { [weak self] in self?.updateIcon() }
+        Display.dimmingChanged = { [weak self] in self?.updateIcon(); self?.settings.push() }
         Display.backlightChanged = { [weak self] id in
             self?.displays.first { $0.id == id }?.holdBacklight()
             self?.automation.sourceChanged(id)
-            if self?.settingsWindow.page == .displays { self?.settingsWindow.refresh() }
+            self?.settings.push()
         }
         let menu = NSMenu()
         menu.delegate = self
@@ -505,7 +505,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         presets.changed = { [weak self] in self?.registerShortcuts() }
         warmth.start()
         automation.screens = { [weak self] in self?.displays ?? [] }
-        Display.blackOutChanged = { [weak self] in self?.monitorRecovery() }
+        Display.blackOutChanged = { [weak self] in self?.monitorRecovery(); self?.settings.push() }
         automation.refresh()
         let center = NotificationCenter.default, workspace = NSWorkspace.shared.notificationCenter
         center.addObserver(self, selector: #selector(displaysChanged), name: NSApplication.didChangeScreenParametersNotification, object: nil)
@@ -631,7 +631,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             })
         }
         shortcuts.configure(keys)
-        settingsWindow.refresh()
+        settings.push()
     }
 
     private func setLevel(_ v: Double) {
@@ -645,7 +645,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         Settings.keysBelowZero = enabled
         if enabled { AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary) }
         syncBrightnessKeys()
-        settingsWindow.refresh()
+        settings.push()
     }
 
     func setShortcuts(_ enabled: Bool) {
@@ -654,7 +654,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func showSettings(_ page: SettingsPage? = nil) {
-        settingsWindow.show(page, app: self)
+        settings.show(page)
     }
 
     // MARK: Menu

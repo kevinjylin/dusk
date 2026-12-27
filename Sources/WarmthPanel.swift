@@ -83,7 +83,8 @@ struct DayGraph: View {
 }
 
 struct WarmthPanel: View {
-    @ObservedObject var warmth: Warmth
+    @ObservedObject var model: SettingsModel
+    private var warmth: SettingsState.Colour { model.state.warmth }
     @StateObject private var locator = LocationRequest()
     @State private var latitude = ""
     @State private var longitude = ""
@@ -97,18 +98,19 @@ struct WarmthPanel: View {
         return [lat, lon]
     }
     private var wakeTime: Binding<Date> {
-        Binding(get: {
-            let m = Int(warmth.wake)
+        let wake = model.bind(\.warmth.schedule.wake, SettingsCommand.wake)
+        return Binding(get: {
+            let m = Int(wake.wrappedValue)
             return Calendar.current.date(bySettingHour: m / 60, minute: m % 60, second: 0, of: Date()) ?? Date()
-        }, set: { warmth.wake = floor(Warmth.minutes($0)) })
+        }, set: { wake.wrappedValue = floor(Warmth.minutes($0)) })
     }
 
     var body: some View {
         let s = warmth.schedule
         let minute = warmth.preview ?? Warmth.minutes()
         Section {
-            Toggle("Scheduled warmth", isOn: $warmth.enabled)
-                .disabled(warmth.fluxIsOpen || warmth.presetKelvin != nil)
+            Toggle("Scheduled warmth", isOn: model.bind(\.warmth.enabled, SettingsCommand.warmth))
+                .disabled(warmth.fluxIsOpen || warmth.presetActive)
             VStack(spacing: 6) {
                 HStack {
                     Text(warmth.preview == nil ? "Daily schedule" : "Preview").foregroundStyle(.secondary)
@@ -116,7 +118,7 @@ struct WarmthPanel: View {
                         .monospacedDigit()
                     Spacer()
                     Button(warmth.preview == nil ? "Preview" : "Stop", systemImage: warmth.preview == nil ? "play.fill" : "stop.fill") {
-                        warmth.togglePreview()
+                        model.send(.togglePreview)
                     }.disabled(warmth.fluxIsOpen)
                 }
                 DayGraph(schedule: s, minute: minute)
@@ -125,7 +127,7 @@ struct WarmthPanel: View {
         Section {
             if warmth.fluxIsOpen {
                 Text("Quit f.lux to let Dusk control warmth.").foregroundStyle(.secondary)
-            } else if warmth.presetKelvin != nil {
+            } else if warmth.presetActive {
                 Text("A display preset is overriding the schedule.").foregroundStyle(.secondary)
             }
             Grid(horizontalSpacing: 15, verticalSpacing: 12) {
@@ -133,7 +135,7 @@ struct WarmthPanel: View {
                     GridRow {
                         Label(phase.rawValue, systemImage: phase == .day ? "sun.max.fill" : phase == .evening ? "sunset.fill" : "moon.stars.fill")
                             .gridColumnAlignment(.leading)
-                        Slider(value: Binding(get: { warmth.schedule.temperatures[phase]! }, set: { warmth.set(($0 / 50).rounded() * 50, for: phase) }), in: Warmth.range)
+                        Slider(value: Binding(get: { warmth.schedule.temperatures[phase]! }, set: { model.warm(phase, ($0 / 50).rounded() * 50) }), in: Warmth.range)
                             .labelsHidden().accessibilityLabel(phase.rawValue).tint(.secondary)
                         Text(String(Int(s.temperatures[phase]!)) + " K").monospacedDigit().frame(width: 60, alignment: .trailing)
                     }
@@ -162,13 +164,13 @@ struct WarmthPanel: View {
                             Spacer()
                             Button("Apply") {
                                 locator.finish("")
-                                warmth.setLocation(coordinates)
+                                if let coordinates { model.setLocation(coordinates) }
                                 editing = false
                             }.disabled(coordinates == nil).keyboardShortcut(.defaultAction)
                         }
                     }.padding().frame(width: 300)
                 }
-                Button("Use My Location") { locator.locate { warmth.setLocation($0) } }
+                Button("Use My Location") { locator.locate { model.setLocation($0) } }
             }
             if !locator.message.isEmpty || warmth.location == nil {
                 Text(locator.message.isEmpty ? "Using default sun times. Set a location for local sunrise and sunset." : locator.message)
@@ -176,18 +178,18 @@ struct WarmthPanel: View {
             }
         }.onDisappear { locator.finish("") }
         Section {
-            Toggle("Pause in full-screen apps", isOn: $warmth.skipFullscreen)
-            Toggle("Dim when warmth is paused or off", isOn: $warmth.dimOnPause)
+            Toggle("Pause in full-screen apps", isOn: model.bind(\.warmth.skipFullscreen, SettingsCommand.skipFullscreen))
+            Toggle("Dim when warmth is paused or off", isOn: model.bind(\.warmth.dimOnPause, SettingsCommand.dimOnPause))
             HStack {
-                Button("Movie Mode", systemImage: "film") { warmth.toggle(.movie) }
-                Button("Darkroom", systemImage: "moon") { warmth.toggle(.darkroom) }
+                Button("Movie Mode", systemImage: "film") { model.send(.effect(.movie)) }
+                Button("Darkroom", systemImage: "moon") { model.send(.effect(.darkroom)) }
                 Spacer()
-                if let effect = warmth.effect { Button("End " + effect.rawValue) { warmth.toggle(effect) } }
-                else if warmth.pausedUntil != nil { Button("Resume") { warmth.pause(until: nil) } }
+                if let effect = warmth.effect { Button("End " + effect.rawValue) { model.send(.effect(effect)) } }
+                else if warmth.paused { Button("Resume") { model.send(.pause(nil)) } }
                 else if warmth.running {
                     Menu("Pause Warmth") {
-                        Button("For an Hour") { warmth.pause(until: Date() + 3600) }
-                        Button("Until Sunrise") { warmth.pauseUntilSunrise() }
+                        Button("For an Hour") { model.send(.pause(Date() + 3600)) }
+                        Button("Until Sunrise") { model.send(.pauseUntilSunrise) }
                     }.fixedSize()
                 }
             }.disabled(warmth.fluxIsOpen)

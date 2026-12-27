@@ -126,6 +126,7 @@ The last two rows work only when a monitor with those controls is connected. Mov
 |---|---|
 | `App.swift` | Menu, menu bar icon and brightness pop-up |
 | `SettingsWindow.swift` | The Settings window |
+| `SettingsLink.swift` | Runs that window as its own process, so closing it frees its memory, and carries changes between the two |
 | `Display.swift` | Backlight, dimming, color table, BlackOut, FaceLight and XDR |
 | `Warmth.swift`, `WarmthPanel.swift` | Sun times, schedule, graph, effects and exceptions |
 | `Automation.swift`, `LightMenu.swift` | Brightness modes, app rules and their menu |

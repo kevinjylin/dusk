@@ -35,8 +35,6 @@ final class Shortcuts: ObservableObject {
     @Published private(set) var entries: [Entry] = []
     @Published private(set) var recording: String?
     @Published private(set) var message = ""
-    private var monitor: Any?
-    private var resign: NSObjectProtocol?
     private var bindings = UserDefaults.standard.data(forKey: "shortcuts.v1").flatMap {
         try? JSONDecoder().decode([String:Chord].self, from: $0)
     } ?? [:]
@@ -69,27 +67,17 @@ final class Shortcuts: ObservableObject {
     }
 
     func cancel() {
-        if let monitor { NSEvent.removeMonitor(monitor) }
-        if let resign { NotificationCenter.default.removeObserver(resign) }
-        monitor = nil
-        resign = nil
         recording = nil
         register()
     }
 
-    func record(_ entry: Entry) {
+    /// Lets go of every shortcut while the window listens for a new one, so that pressing one in use can be heard there.
+    func record(_ id: String?) {
         cancel()
+        guard let id else { return }
         hotKeys.set([])
-        recording = entry.id
+        recording = id
         message = "Press a combination with ⌘, ⌥ or ⌃. Esc cancels."
-        resign = NotificationCenter.default.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { [weak self] _ in self?.cancel() }
-        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            guard let self else { return event }
-            if event.keyCode == kVK_Escape { cancel() }
-            else if let new = Chord.captured(event) { assign(new, to: entry) }
-            else { NSSound.beep() }
-            return nil
-        }
     }
 
     func assign(_ new: Chord, to entry: Entry) {
@@ -117,30 +105,30 @@ final class Shortcuts: ObservableObject {
 }
 
 struct ShortcutPanel: View {
-    @ObservedObject var shortcuts: Shortcuts
+    @ObservedObject var model: SettingsModel
     var body: some View {
+        let state = model.state
         Section {
-            Text(shortcuts.message.isEmpty ? "Click a shortcut to record a new combination." : shortcuts.message)
+            Text(state.shortcutMessage.isEmpty ? "Click a shortcut to record a new combination." : state.shortcutMessage)
                 .foregroundStyle(.secondary)
             HStack {
-                Button("Restore Defaults") { shortcuts.reset() }
+                Button("Restore Defaults") { model.send(.resetShortcuts) }
                 Spacer()
-                if shortcuts.recording != nil { Button("Cancel Recording") { shortcuts.cancel() } }
+                if state.recording != nil { Button("Cancel Recording") { model.stopRecording() } }
             }
         }
         Section {
-            ForEach(shortcuts.entries) { entry in
-                let key = shortcuts.chord(entry)
-                let recording = shortcuts.recording == entry.id
+            ForEach(state.shortcuts) { entry in
+                let recording = state.recording == entry.id
                 HStack {
                     Text(entry.title).lineLimit(1)
                     Spacer()
-                    Button(recording ? "Press keys…" : key.code < 0 ? "Record" : key.title) {
-                        if recording { shortcuts.cancel() } else { shortcuts.record(entry) }
+                    Button(recording ? "Press keys…" : entry.key.isEmpty ? "Record" : entry.key) {
+                        if recording { model.stopRecording() } else { model.record(entry.id) }
                     }.buttonStyle(.bordered).frame(width: 112)
-                    Button { shortcuts.assign(.none, to: entry) } label: {
+                    Button { model.send(.assign(entry.id, .none)) } label: {
                         Image(systemName: "xmark.circle")
-                    }.buttonStyle(.plain).help("Clear shortcut").disabled(key.code < 0)
+                    }.buttonStyle(.plain).help("Clear shortcut").disabled(entry.key.isEmpty)
                 }.padding(.vertical, 2)
             }
         }

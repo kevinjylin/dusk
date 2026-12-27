@@ -20,8 +20,8 @@ struct RGB: Equatable {
 }
 
 /// When it is day, evening or bedtime, and how warm each should be. All times are minutes after local midnight.
-struct Schedule {
-    enum Phase: String, CaseIterable { case day = "Daytime", evening = "Evening", bedtime = "Bedtime" }
+struct Schedule: Codable {
+    enum Phase: String, Codable, CaseIterable { case day = "Daytime", evening = "Evening", bedtime = "Bedtime" }
 
     var temperatures: [Phase: Double] = [.day: 6500, .evening: 3400, .bedtime: 1900]
     var wake = 480.0
@@ -61,7 +61,7 @@ final class Warmth: ObservableObject {
     private static let flux = "org.herf.Flux", d = UserDefaults.standard
 
     var displays: () -> [Display] = { [] }
-    enum Effect: String { case movie = "Movie", darkroom = "Darkroom" }
+    enum Effect: String, Codable { case movie = "Movie", darkroom = "Darkroom" }
     @Published private(set) var effect: Effect?
     @Published private(set) var pausedUntil: Date?
     @Published private(set) var preview: Double?
@@ -103,7 +103,7 @@ final class Warmth: ObservableObject {
     var editable: Bool { presetKelvin == nil && enabled && !suspended && effect == nil && !fluxIsOpen && preview == nil }
     var location: [Double]? { Self.d.array(forKey: "location") as? [Double] }
     var locationChanged: () -> Void = {}
-    func setLocation(_ coordinates: [Double]?) {
+    func setLocation(_ coordinates: [Double]) {
         Self.d.set(coordinates, forKey: "location")
         held = nil
         update()
@@ -263,7 +263,7 @@ final class Warmth: ObservableObject {
     }
 
     private func activeException() -> String? {
-        guard let app = NSWorkspace.shared.frontmostApplication, app.processIdentifier != getpid() else { return nil }
+        guard let app = NSWorkspace.shared.frontmostApplication, !app.isDusk else { return nil }
         if let id = app.bundleIdentifier, let name = excluded[id] { return name }
         return skipFullscreen && effect == nil && Self.fullscreen(app.processIdentifier) ? "Full Screen" : nil
     }

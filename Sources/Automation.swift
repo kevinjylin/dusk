@@ -96,6 +96,7 @@ final class Automation: ObservableObject {
             refresh()
         }
     }
+    var location: [Double]? { UserDefaults.standard.array(forKey: "location") as? [Double] }
     var screens: () -> [Display] = { [] }
     private var timer: Timer?
     private var samples: [Double] = []
@@ -158,7 +159,7 @@ final class Automation: ObservableObject {
     private(set) var warning: String?
     var front: NSRunningApplication? {
         let app = NSWorkspace.shared.frontmostApplication
-        return app?.processIdentifier == getpid() ? nil : app
+        return app?.isDusk == true ? nil : app
     }
     var source: Display? {
         let list = screens()
@@ -200,7 +201,7 @@ final class Automation: ObservableObject {
             guard !samples.isEmpty else { return nil }
             return LightRule(brightness: settings.sensor(samples.reduce(0,+) / Double(samples.count)), contrast: settings.sensorContrast ? 0.2 : nil)
         case .location:
-            guard let l = UserDefaults.standard.array(forKey: "location") as? [Double], l.count == 2 else { return nil }
+            guard let l = location, l.count == 2 else { return nil }
             return LightSettings.solar(l[0], l[1], day: Calendar.current.ordinality(of: .day, in: .year, for: Date()) ?? 1, minute: Warmth.minutes(), offset: Double(TimeZone.current.secondsFromGMT()) / 60)
         }
     }

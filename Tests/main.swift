@@ -137,7 +137,8 @@ print("Passed composed dimming, Movie, Darkroom, adaptive learning, preset and s
 if CommandLine.arguments.contains("--offscreen") {
     let warmth = Warmth()
     let defaults = UserDefaults.standard
-    let keys = ["shortcuts.v1", "warmthOff", "temp.Daytime", "temp.Evening", "temp.Bedtime", "skipFullscreen", "warmthExceptions"]
+    let keys = ["shortcuts.v1", "warmthOff", "temp.Daytime", "temp.Evening", "temp.Bedtime", "skipFullscreen", "warmthExceptions",
+                "wake", "location", "lightSettings.v1", "adaptiveLearning", "displayPresets", "boostFraction", "settingsPage"] + SettingsState.Flag.allCases.map(\.rawValue)
     let originals = keys.map { defaults.object(forKey: $0) }
     defer { for (key, old) in zip(keys, originals) { defaults.set(old, forKey: key) } }
     keys.forEach { defaults.removeObject(forKey: $0) }
@@ -190,6 +191,7 @@ if CommandLine.arguments.contains("--offscreen") {
         precondition(warmth.exception == nil)
     }
     checkPanels(warmth)
+    checkLink()
     print("Passed phase editing, preview, pause, effects, exceptions and panel checks")
 }
 

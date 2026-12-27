@@ -11,7 +11,13 @@ extension NSMenu {
     }
 }
 
-extension Automation {
+/// Whatever holds the brightness settings: the automation itself, or the window's copy of them.
+protocol LightEditor: AnyObject {
+    var settings: LightSettings { get set }
+    var location: [Double]? { get }
+}
+
+extension LightEditor {
     private func form(_ title: String, _ fields: [(String, String)], validate: ([String]) -> Bool) {
         NSApp.activate(ignoringOtherApps: true)
         let alert = NSAlert()
@@ -82,10 +88,10 @@ extension Automation {
         }
     }
 
-    func select(_ mode: LightMode, warmth: Warmth) {
-        if mode == .location && UserDefaults.standard.array(forKey: "location") == nil {
-            coordinates(warmth)
-            guard UserDefaults.standard.array(forKey: "location") != nil else { return }
+    func select(_ mode: LightMode, setLocation: ([Double]) -> Void) {
+        if mode == .location && location == nil {
+            coordinates(setLocation)
+            guard location != nil else { return }
         }
         if mode == .clock && settings.clock.isEmpty { editClock(nil); guard !settings.clock.isEmpty else { return } }
         settings.mode = mode
@@ -100,12 +106,23 @@ extension Automation {
         }
     }
 
+    fileprivate func coordinates(_ save: ([Double]) -> Void) {
+        let old = location ?? []
+        form("Location for brightness and warmth", [("Latitude (−90…90)", old.first.map { String($0) } ?? ""), ("Longitude (−180…180)", old.last.map { String($0) } ?? "")]) { fields in
+            guard let lat = Double(fields[0]), let lon = Double(fields[1]), abs(lat) <= 90, abs(lon) <= 180 else { return false }
+            save([lat,lon])
+            return true
+        }
+    }
+}
+
+extension Automation: LightEditor {
     func menu(in parent: NSMenu, warmth: Warmth) {
         let menu = parent.branch("Automation · " + settings.mode.rawValue)
         if let warning { menu.addItem(.sectionHeader(title: warning)) }
         for mode in LightMode.allCases {
             menu.addItem(ActionItem(mode.rawValue, on: settings.mode == mode) { [self] in
-                select(mode, warmth: warmth)
+                select(mode, setLocation: warmth.setLocation)
             })
         }
         menu.addItem(.separator())
@@ -123,7 +140,7 @@ extension Automation {
             entry.addItem(ActionItem("Remove") { [self] in settings.clock.removeAll { $0.minute == point.minute } })
         }
         clock.addItem(ActionItem("Add Time…") { [self] in editClock(nil) })
-        menu.addItem(ActionItem("Set Coordinates…") { [self] in coordinates(warmth) })
+        menu.addItem(ActionItem("Set Coordinates…") { [self] in coordinates(warmth.setLocation) })
         let sensor = menu.branch("Ambient Light")
         if let lux = Ambient.lux(), lux < 1_000_000 {
             sensor.addItem(.sectionHeader(title: String(format: "%.1f lux", lux)))
@@ -163,16 +180,6 @@ extension Automation {
             for n in [0.25,0.5,0.75,1] {
                 cap.addItem(ActionItem(percent(n), on: (defaults.object(forKey: "boostFraction") as? Double ?? 1) == n) { defaults.set(n, forKey: "boostFraction") })
             }
-        }
-    }
-
-    private func coordinates(_ warmth: Warmth) {
-        let d = UserDefaults.standard
-        let old = d.array(forKey: "location") as? [Double] ?? []
-        form("Location for brightness and warmth", [("Latitude (−90…90)", old.first.map { String($0) } ?? ""), ("Longitude (−180…180)", old.last.map { String($0) } ?? "")]) { fields in
-            guard let lat = Double(fields[0]), let lon = Double(fields[1]), abs(lat) <= 90, abs(lon) <= 180 else { return false }
-            warmth.setLocation([lat,lon])
-            return true
         }
     }
 }
