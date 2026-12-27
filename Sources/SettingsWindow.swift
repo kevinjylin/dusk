@@ -2,7 +2,7 @@ import SwiftUI
 import ServiceManagement
 
 enum SettingsPage: String, CaseIterable {
-    case general = "General", displays = "Displays", warmth = "Warmth"
+    case general = "General", displays = "Displays", warmth = "Warmth", automation = "Automation"
 
     var identifier: NSToolbarItem.Identifier { .init(rawValue) }
 
@@ -10,6 +10,7 @@ enum SettingsPage: String, CaseIterable {
         switch self {
         case .warmth: "sun.horizon"
         case .displays: "display"
+        case .automation: "clock.arrow.circlepath"
         case .general: "gearshape"
         }
     }
@@ -133,6 +134,7 @@ struct SettingsView: View {
             switch navigation.page {
             case .warmth: WarmthPanel(warmth: app.warmth)
             case .displays: displayPage
+            case .automation: automationPage
             case .general: generalPage
             }
         }
@@ -251,6 +253,63 @@ extension SettingsView {
             Text(name).frame(width: 82, alignment: .leading)
             Slider(value: value, in: range).labelsHidden().accessibilityLabel(name).tint(.secondary)
             Text(percent(value.wrappedValue)).monospacedDigit().frame(width: 55, alignment: .trailing)
+        }
+    }
+
+    @ViewBuilder var automationPage: some View {
+        let auto = app.automation
+        let settings = auto.settings
+        if app.presets.active != nil {
+            SettingRow("A display preset is active") {
+                Button("Resume Automation") { app.presets.apply(nil); navigation.refresh() }
+            }
+        }
+        Section("Brightness mode") {
+            Picker("Brightness mode", selection: binding({ auto.settings.mode }) { auto.select($0, warmth: app.warmth) }) {
+                ForEach(LightMode.allCases, id: \.self) { Text($0.rawValue) }
+            }.labelsHidden().pickerStyle(.segmented)
+            switch settings.mode {
+            case .manual: Text("Adjust each display using the menu bar or your keyboard.")
+            case .sync:
+                Picker("Follow brightness from", selection: binding({ auto.source?.identity ?? "" }) { auto.settings.source = $0 }) {
+                    ForEach(app.displays, id: \.identity) { Text($0.name).tag($0.identity) }
+                }
+            case .location:
+                SettingRow("Follow the sun", "Brightness follows the sun’s height at your location.") {
+                    Button("Edit Location…") { navigation.page = .warmth }
+                }
+            case .sensor: Text("Adjust brightness to match the light around you.")
+            case .clock: Text("Follow the daily schedule below.")
+            }
+            if let warning = auto.warning { Text(warning).foregroundStyle(.secondary) }
+        }
+        Section("Adaptive learning") {
+            option("Learn my brightness adjustments", "Remember corrections for each display in Sync, Sensor and Location modes.", binding({ auto.learning }) { auto.learning = $0 })
+            if auto.learning {
+                Button("Reset Learned Brightness") { auto.resetLearning() }
+            }
+        }
+        Section("Ambient light") {
+            if let lux = Ambient.lux(), lux < 1_000_000 {
+                SettingRow(String(format: "%.1f lux", lux), "Current light level") {
+                    Button("Set Brightness Here…") { auto.calibrate(lux); navigation.refresh() }
+                }
+            } else { Text("Ambient sensor unavailable").foregroundStyle(.secondary) }
+            option("Use 20% contrast in Sensor mode", lightFlag(\.sensorContrast))
+            Button("Reset Sensor Curve") { auto.settings.points = LightSettings.defaultPoints; navigation.refresh() }
+        }
+        Section("Daily schedule") {
+            ForEach(settings.clock, id: \.minute) { point in
+                SettingRow(String(format: "%02d:%02d", point.minute / 60, point.minute % 60), percent(point.value.brightness) + " brightness") {
+                    HStack {
+                        Button("Edit…") { auto.editClock(point); navigation.refresh() }
+                        Button("Remove", role: .destructive) {
+                            auto.settings.clock.removeAll { $0.minute == point.minute }; navigation.refresh()
+                        }
+                    }
+                }
+            }
+            Button("Add Time…", systemImage: "plus") { auto.editClock(nil); navigation.refresh() }
         }
     }
 }
