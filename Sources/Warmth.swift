@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 
 struct RGB: Equatable {
     var r, g, b: Float
@@ -54,17 +55,29 @@ struct Schedule {
     }
 }
 
-/// Warms the screen in the evening. Wakes once a minute while on, and only touches the screen when the colour changes.
-final class Warmth {
+/// Resolves the schedule and temporary overrides before writing a single tint per display.
+final class Warmth: ObservableObject {
     static let range = 1200.0...6500.0
     private static let flux = "org.herf.Flux", d = UserDefaults.standard
 
     var displays: () -> [Display] = { [] }
-    private(set) var pausedUntil: Date?
+    @Published private(set) var pausedUntil: Date?
+    private var deadline: Timer?
+    private var observing = false
+    var suspended: Bool { pausedUntil != nil }
+    var running: Bool { enabled }
+    var editable: Bool { enabled && !suspended && !fluxIsOpen }
     private var shown = 6500.0, goal = 6500.0, glide: Timer?, tick: Timer?
     private var held: (phase: Schedule.Phase, kelvin: Double)?   // what the slider was left at, until the next phase
 
-    var enabled: Bool { get { !Self.d.bool(forKey: "warmthOff") } set { Self.d.set(!newValue, forKey: "warmthOff"); update() } }
+    var enabled: Bool {
+        get { !Self.d.bool(forKey: "warmthOff") }
+        set {
+            Self.d.set(!newValue, forKey: "warmthOff")
+            if !newValue { clearOverrides() }
+            update()
+        }
+    }
     var wake: Double { get { Self.d.object(forKey: "wake") as? Double ?? 480 } set { Self.d.set(newValue, forKey: "wake"); held = nil; update() } }
     /// Two apps cannot share the colour table, so Dusk stands aside for as long as f.lux is open.
     private(set) var fluxIsOpen = false
@@ -73,6 +86,7 @@ final class Warmth {
 
     func start() {
         importFlux()
+        observing = true
         // The launch and quit notifications skip menu bar apps, which f.lux is. The list of running apps does not.
         appList = NSWorkspace.shared.observe(\.runningApplications) { [weak self] workspace, _ in
             let open = workspace.runningApplications.contains { $0.bundleIdentifier == Self.flux && !$0.isTerminated }
@@ -112,31 +126,54 @@ final class Warmth {
 
     /// Dragging the slider sets the temperature for the current part of the day.
     func set(_ k: Double) {
-        let p = phase
-        Self.d.set(k, forKey: "temp." + p.rawValue)
-        held = (p, k); goal = k; shown = k
-        stopGlide(); apply()
+        let p = phase, value = min(Self.range.upperBound, max(Self.range.lowerBound, k))
+        Self.d.set(value, forKey: "temp." + p.rawValue)
+        held = (p, value)
+        update(gently: false)
     }
 
     func togglePause() { pausedUntil = pausedUntil == nil ? Date() + 3600 : nil; update() }
 
-    func update(gently: Bool = true) {
-        let running = enabled && !fluxIsOpen
-        if let p = pausedUntil, p <= Date() { pausedUntil = nil }
-        if running, tick == nil {
-            let t = Timer(timeInterval: 60, repeats: true) { [weak self] _ in self?.update() }
-            t.tolerance = 15
-            RunLoop.main.add(t, forMode: .common); tick = t
-        } else if !running { tick?.invalidate(); tick = nil }
-        guard !fluxIsOpen else { return standAside() }
+    private func clearOverrides() {
+        pausedUntil = nil
+    }
 
+    private func scheduleTimers() {
+        guard observing else { return }
+        deadline?.invalidate()
+        if let end = pausedUntil {
+            let timer = Timer(fire: end, interval: 0, repeats: false) { [weak self] _ in self?.update() }
+            RunLoop.main.add(timer, forMode: .common)
+            deadline = timer
+        }
+        if !running || fluxIsOpen { tick?.invalidate(); tick = nil }
+        if running && !fluxIsOpen && tick == nil {
+            let timer = Timer(timeInterval: 60, repeats: true) { [weak self] _ in self?.update() }
+            timer.tolerance = 12
+            RunLoop.main.add(timer, forMode: .common)
+            tick = timer
+        }
+    }
+
+    func update(gently: Bool = true) {
+        objectWillChange.send()
+        if let end = pausedUntil, end <= Date() { pausedUntil = nil }
+        scheduleTimers()
+        guard !fluxIsOpen else { return standAside() }
         let s = schedule, now = Self.minutes()
         if held?.phase != s.phase(now) { held = nil }
-        goal = running && pausedUntil == nil ? held?.kelvin ?? s.kelvin(now) : 6500
-        if !gently { stopGlide(); shown = goal; return apply() }
-        guard abs(1e6 / goal - 1e6 / shown) > 0.05, glide == nil else { return }
-        let t = Timer(timeInterval: 1.0 / 60, repeats: true) { [weak self] _ in
-            guard let self else { return }
+        let active = running && !suspended
+        if !active { goal = 6500 }
+        else { goal = held?.kelvin ?? s.kelvin(now) }
+        if !gently {
+            stopGlide(); shown = goal; return apply()
+        }
+        if abs(1e6 / goal - 1e6 / shown) <= 0.05 {
+            stopGlide(); shown = goal; return apply()
+        }
+        guard glide == nil else { return }
+        let t = Timer(timeInterval: 1.0 / 60, repeats: true) { [weak self] t in
+            guard let self else { return t.invalidate() }
             let from = 1e6 / shown, to = 1e6 / goal
             if abs(to - from) < 0.5 { shown = goal; stopGlide() } else { shown = 1e6 / (from + (to - from) * 0.12) }
             apply()
@@ -144,10 +181,21 @@ final class Warmth {
         RunLoop.main.add(t, forMode: .common); glide = t
     }
 
-    /// macOS drops the table after sleep and when screens or colour profiles change.
-    func reapply() { guard !fluxIsOpen, shown < 6495 else { return }; Display.setTint(nil, on: displays()); apply() }
+    func reapply() { if observing { update(gently: false) } }
 
-    private func apply() { Display.setTint(shown < 6495 ? .kelvin(shown) : nil, on: displays()) }
+    private func apply() {
+        guard !fluxIsOpen else { return }
+        Display.setTint(shown < 6495 ? .kelvin(shown) : nil, on: displays())
+    }
     private func stopGlide() { glide?.invalidate(); glide = nil }
-    private func standAside() { stopGlide(); tick?.invalidate(); tick = nil; shown = 6500; goal = 6500; displays().forEach { $0.forgetTint() } }
+    private func standAside() {
+        clearOverrides()
+        deadline?.invalidate()
+        stopGlide()
+        tick?.invalidate()
+        tick = nil
+        shown = 6500
+        goal = 6500
+        displays().forEach { $0.forgetTint() }
+    }
 }

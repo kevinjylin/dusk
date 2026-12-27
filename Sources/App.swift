@@ -620,11 +620,12 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             menu.addItem(ActionItem("FaceLight", on: d.isFaceLit, shortcut: "⌃⌘5") { d.toggleFaceLight() })
             menu.addItem(.separator())
         }
-        menu.addItem(.sectionHeader(title: "Warmth · \(warmth.phase.rawValue)"))
+        let status = warmth.phase.rawValue
+        menu.addItem(.sectionHeader(title: "Warmth · " + status))
         if warmth.fluxIsOpen, let flux = Warmth.fluxApp {
             menu.addItem(ActionItem("Switch From f.lux to Dusk") { flux.terminate() })   // Dusk takes over as soon as it quits
         } else {
-            if warmth.enabled, warmth.pausedUntil == nil {
+            if warmth.editable {
                 slider("Warmth", warmth.kelvin, Warmth.range, { $0 < 3000 ? "flame" : $0 < 5500 ? "sunset" : "sun.max" }, { "\(Int(($0 / 50).rounded()) * 50)K" }) { [weak self] in self?.warmth.set($0) }
             }
             menu.addItem(ActionItem("Warm in the Evening", on: warmth.enabled) { [weak self] in self?.warmth.enabled.toggle() })
