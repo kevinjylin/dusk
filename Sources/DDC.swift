@@ -65,10 +65,14 @@ final class DDC {
             lock.unlock()
             let raw = UInt16((fraction * Double(maxima[code] ?? 100)).rounded())
             var packet = DDCPacket.set(code, raw)
+            var delivered = false
             for _ in 0..<2 {   // monitors routinely drop a single write
                 usleep(10_000)
-                _ = IOAVServiceWriteI2C(service, 0x37, 0x51, &packet, UInt32(packet.count))
+                if IOAVServiceWriteI2C(service, 0x37, 0x51, &packet, UInt32(packet.count)) == 0 {
+                    delivered = true
+                }
             }
+            if !delivered { NSLog("Dusk: both DDC writes failed for control 0x%02x", Int(code)) }
         }
     }
 
