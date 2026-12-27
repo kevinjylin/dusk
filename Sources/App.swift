@@ -653,7 +653,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             menu.addItem(ActionItem("FaceLight", on: d.isFaceLit, shortcut: "⌃⌘5") { d.toggleFaceLight() })
             menu.addItem(.separator())
         }
-        let status = warmth.effect?.rawValue ?? warmth.phase.rawValue
+        let status = warmth.exception.map { "Paused for " + $0 } ?? warmth.effect?.rawValue ?? warmth.phase.rawValue
         menu.addItem(.sectionHeader(title: "Warmth · " + status))
         if warmth.colourError && !warmth.fluxIsOpen { menu.addItem(.sectionHeader(title: "Color unavailable on a display")) }
         let controls = NSMenu(title: "Schedule & Effects")
@@ -674,6 +674,18 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             for mode in [Warmth.Effect.movie, .darkroom] {
                 controls.addItem(ActionItem(mode == .movie ? "Movie Mode · 2½ Hours" : "Darkroom Mode", on: warmth.effect == mode) { [weak self] in self?.warmth.toggle(mode) })
             }
+        }
+        if controls.numberOfItems > 0 { controls.addItem(.separator()) }
+        let exceptions = controls.branch("Pause for Apps")
+        var apps = warmth.excluded
+        for app in NSWorkspace.shared.runningApplications where app.activationPolicy == .regular {
+            if let id = app.bundleIdentifier { apps[id] = app.localizedName ?? id }
+        }
+        for (id, name) in apps.sorted(by: { $0.value.localizedStandardCompare($1.value) == .orderedAscending }) {
+            exceptions.addItem(ActionItem(name, on: warmth.excluded[id] != nil) { [weak self] in
+                guard let self else { return }
+                warmth.excluded[id] = warmth.excluded[id] == nil ? name : nil
+            })
         }
         let warmthItem = NSMenuItem(title: controls.title, action: nil, keyEquivalent: "")
         warmthItem.submenu = controls

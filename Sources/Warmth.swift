@@ -64,12 +64,17 @@ final class Warmth: ObservableObject {
     enum Effect: String { case movie = "Movie", darkroom = "Darkroom" }
     @Published private(set) var effect: Effect?
     @Published private(set) var pausedUntil: Date?
+    @Published private(set) var exception: String?
     @Published private(set) var colourError = false
     private var movieEnd: Date?
     private var deadline: Timer?
     private var observing = false
     private var outputMovie = false, outputDarkroom = false
-    var suspended: Bool { pausedUntil != nil }
+    var excluded: [String: String] {
+        get { Self.d.dictionary(forKey: "warmthExceptions") as? [String:String] ?? [:] }
+        set { Self.d.set(newValue, forKey: "warmthExceptions"); update() }
+    }
+    var suspended: Bool { pausedUntil != nil || exception != nil }
     var running: Bool { enabled || effect != nil }
     var editable: Bool { enabled && !suspended && effect == nil && !fluxIsOpen }
     var location: [Double]? { Self.d.array(forKey: "location") as? [Double] }
@@ -101,6 +106,12 @@ final class Warmth: ObservableObject {
     func start() {
         importFlux()
         observing = true
+        for name in [NSWorkspace.didActivateApplicationNotification, NSWorkspace.activeSpaceDidChangeNotification] {
+            NSWorkspace.shared.notificationCenter.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                guard let self, !excluded.isEmpty else { return }
+                update()
+            }
+        }
         // The launch and quit notifications skip menu bar apps, which f.lux is. The list of running apps does not.
         appList = NSWorkspace.shared.observe(\.runningApplications) { [weak self] workspace, _ in
             let open = workspace.runningApplications.contains { $0.bundleIdentifier == Self.flux && !$0.isTerminated }
@@ -187,6 +198,12 @@ final class Warmth: ObservableObject {
         update()
     }
 
+    private func activeException() -> String? {
+        guard let app = NSWorkspace.shared.frontmostApplication, app.processIdentifier != getpid() else { return nil }
+        if let id = app.bundleIdentifier, let name = excluded[id] { return name }
+        return nil
+    }
+
     private func scheduleTimers() {
         guard observing else { return }
         deadline?.invalidate()
@@ -212,6 +229,8 @@ final class Warmth: ObservableObject {
         guard !fluxIsOpen else { return standAside() }
         let s = schedule, now = Self.minutes()
         if held?.phase != s.phase(now) { held = nil }
+        let reason = running && !excluded.isEmpty ? activeException() : nil
+        if exception != reason { exception = reason }
         let active = running && !suspended
         outputMovie = active && effect == .movie
         outputDarkroom = active && effect == .darkroom
@@ -256,6 +275,7 @@ final class Warmth: ObservableObject {
     private func stopGlide() { glide?.invalidate(); glide = nil }
     private func standAside() {
         clearOverrides()
+        exception = nil
         deadline?.invalidate()
         retryTimer?.invalidate()
         retryTimer = nil
