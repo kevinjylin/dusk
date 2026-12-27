@@ -35,17 +35,31 @@ for (lux, value) in config.points { precondition(config.sensor(Double(lux)) == D
 precondition(config.sensor(9999) == 1 && config.sensor(5) == 0.25)
 let curve = config.points.sorted { $0.key < $1.key }.map(\.value)
 precondition(curve == curve.sorted() && curve.allSatisfy { (0...100).contains($0) })
+/// Clock noon is up to a quarter of an hour away from the sun's highest point.
+func atSolarNoon(_ latitude: Double, day: Int) -> LightRule {
+    let sun = Schedule.sun(latitude: latitude, longitude: 0, dayOfYear: day, utcOffset: 0)
+    return LightSettings.solar(latitude, 0, day: day, minute: (sun.rise + sun.set) / 2, offset: 0)
+}
+let noon = atSolarNoon(0, day: 81)
+let midnight = LightSettings.solar(0, 0, day: 81, minute: 0, offset: 0)
+precondition(noon.brightness > 0.999 && noon.brightness <= 1 && midnight.brightness == -0.2)
+// Every latitude reaches full brightness at its own midsummer noon, and never more.
+for (latitude, day) in [(0.0, 81), (23.44, 172), (45, 172), (60, 172), (90, 172), (-45, 355), (-60, 355)] {
+    let summer = atSolarNoon(latitude, day: day)
+    precondition(summer.brightness > 0.999 && summer.brightness <= 1)
+}
+precondition(atSolarNoon(45, day: 355).brightness < 0.6)
 var prefs = config
 prefs.mode = .sensor
 let decoded = try JSONDecoder().decode(LightSettings.self, from: JSONEncoder().encode(prefs))
 precondition(decoded.mode == .sensor && decoded.points == config.points)
-print("Passed sensor and persistence checks")
+print("Passed sensor, solar and persistence checks")
 
 if CommandLine.arguments.contains("--offscreen") {
     let application = NSApplication.shared
     application.setActivationPolicy(.prohibited)
     let menu = NSMenu()
-    Automation().menu(in: menu)
+    Automation().menu(in: menu, warmth: Warmth())
     precondition(menu.items.first?.submenu?.items.contains { $0.title == "Sync Source" } == true)
     print("Offscreen menu initialized")
 }

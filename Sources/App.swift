@@ -496,6 +496,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         warmth.displays = { [weak self] in self?.displays ?? [] }
         displaysChanged()
+        warmth.locationChanged = { [weak self] in self?.automation.tick() }
         warmth.start()
         automation.screens = { [weak self] in self?.displays ?? [] }
         automation.refresh()
@@ -658,7 +659,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if Tint.trueToneSupported { menu.addItem(ActionItem("True Tone", on: Tint.trueTone, shortcut: "⌃⌘8") { Tint.trueTone.toggle() }) }
         menu.addItem(.separator())
 
-        automation.menu(in: menu)
+        automation.menu(in: menu, warmth: warmth)
         let options = NSMenu()
         let login = SMAppService.mainApp
         options.addItem(ActionItem("Open at Login", on: login.status == .enabled) {

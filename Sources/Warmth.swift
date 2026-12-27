@@ -68,6 +68,14 @@ final class Warmth: ObservableObject {
     var suspended: Bool { pausedUntil != nil }
     var running: Bool { enabled }
     var editable: Bool { enabled && !suspended && !fluxIsOpen }
+    var location: [Double]? { Self.d.array(forKey: "location") as? [Double] }
+    var locationChanged: () -> Void = {}
+    func setLocation(_ coordinates: [Double]?) {
+        Self.d.set(coordinates, forKey: "location")
+        held = nil
+        update()
+        locationChanged()
+    }
     private var shown = 6500.0, goal = 6500.0, glide: Timer?, tick: Timer?
     private var retryTimer: Timer?
     private var held: (phase: Schedule.Phase, kelvin: Double)?   // what the slider was left at, until the next phase

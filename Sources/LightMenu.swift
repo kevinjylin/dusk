@@ -38,7 +38,11 @@ extension Automation {
         }
     }
 
-    func select(_ mode: LightMode) {
+    func select(_ mode: LightMode, warmth: Warmth) {
+        if mode == .location && UserDefaults.standard.array(forKey: "location") == nil {
+            coordinates(warmth)
+            guard UserDefaults.standard.array(forKey: "location") != nil else { return }
+        }
         settings.mode = mode
     }
 
@@ -51,18 +55,19 @@ extension Automation {
         }
     }
 
-    func menu(in parent: NSMenu) {
+    func menu(in parent: NSMenu, warmth: Warmth) {
         let menu = parent.branch("Automation · " + settings.mode.rawValue)
         if let warning { menu.addItem(.sectionHeader(title: warning)) }
         for mode in LightMode.allCases {
             menu.addItem(ActionItem(mode.rawValue, on: settings.mode == mode) { [self] in
-                select(mode)
+                select(mode, warmth: warmth)
             })
         }
         let sync = menu.branch("Sync Source")
         for d in screens() {
             sync.addItem(ActionItem(d.name, on: source === d) { [self] in settings.source = d.identity })
         }
+        menu.addItem(ActionItem("Set Coordinates…") { [self] in coordinates(warmth) })
         let sensor = menu.branch("Ambient Light")
         if let lux = Ambient.lux(), lux < 1_000_000 {
             sensor.addItem(.sectionHeader(title: String(format: "%.1f lux", lux)))
@@ -72,5 +77,15 @@ extension Automation {
         } else { sensor.addItem(.sectionHeader(title: "Sensor unavailable")) }
         sensor.addItem(ActionItem("Use 20% Contrast in Sensor Mode", on: settings.sensorContrast) { [self] in settings.sensorContrast.toggle() })
         sensor.addItem(ActionItem("Reset Sensor Curve") { [self] in settings.points = LightSettings.defaultPoints })
+    }
+
+    private func coordinates(_ warmth: Warmth) {
+        let d = UserDefaults.standard
+        let old = d.array(forKey: "location") as? [Double] ?? []
+        form("Location for brightness and warmth", [("Latitude (−90…90)", old.first.map { String($0) } ?? ""), ("Longitude (−180…180)", old.last.map { String($0) } ?? "")]) { fields in
+            guard let lat = Double(fields[0]), let lon = Double(fields[1]), abs(lat) <= 90, abs(lon) <= 180 else { return false }
+            warmth.setLocation([lat,lon])
+            return true
+        }
     }
 }

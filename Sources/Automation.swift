@@ -22,7 +22,7 @@ struct LightRule: Codable, Equatable {
     }
 }
 
-enum LightMode: String, Codable, CaseIterable { case manual = "Manual", sync = "Sync", sensor = "Sensor" }
+enum LightMode: String, Codable, CaseIterable { case manual = "Manual", sync = "Sync", sensor = "Sensor", location = "Location" }
 
 struct LightSettings: Codable {
     var mode = LightMode.manual
@@ -40,6 +40,19 @@ struct LightSettings: Codable {
         return (Double(points[a]!) + t * Double(points[b]! - points[a]!)) / 100
     }
 
+    /// The highest the sun gets all year at this latitude, in degrees. Inside the tropics it passes straight overhead.
+    static func highestSun(_ latitude: Double) -> Double { min(90, 90 - abs(latitude) + 23.44) }
+
+    static func solar(_ latitude: Double, _ longitude: Double, day: Int, minute: Double, offset: Double) -> LightRule {
+        let rad = Double.pi / 180
+        let sun = Schedule.sun(latitude: latitude, longitude: longitude, dayOfYear: day, utcOffset: offset)
+        let hour = (minute - (sun.rise + sun.set) / 2) * rad / 4
+        let decl = 23.44 * rad * sin(2 * .pi * (Double(day) - 81) / 365)
+        let sine = sin(latitude * rad) * sin(decl) + cos(latitude * rad) * cos(decl) * cos(hour)
+        let elevation = asin(min(1, max(-1, sine))) / rad
+        let fraction = max(0, elevation + 18)   // 18 degrees below the horizon is full night
+        return LightRule(brightness: min(1, -0.2 + 1.2 * fraction / (highestSun(latitude) + 18)), contrast: min(1, fraction / 38))
+    }
 }
 
 extension Display {
@@ -96,6 +109,9 @@ final class Automation: ObservableObject {
         case .sensor:
             guard !samples.isEmpty else { return nil }
             return LightRule(brightness: settings.sensor(samples.reduce(0,+) / Double(samples.count)), contrast: settings.sensorContrast ? 0.2 : nil)
+        case .location:
+            guard let l = UserDefaults.standard.array(forKey: "location") as? [Double], l.count == 2 else { return nil }
+            return LightSettings.solar(l[0], l[1], day: Calendar.current.ordinality(of: .day, in: .year, for: Date()) ?? 1, minute: Warmth.minutes(), offset: Double(TimeZone.current.secondsFromGMT()) / 60)
         }
     }
 
