@@ -28,8 +28,9 @@ struct ClockPoint: Codable {
     var value: LightRule
     var ramp: Int
     var hold: Int
-    // Entries are sorted and unique. A ramp ends at the entry, including across midnight.
-    static func target(_ points: [Self], at minute: Double) -> LightRule? {
+    // Entries are sorted and unique. A ramp ends at the entry, including across midnight. It starts from what is on screen:
+    // the entry before, or `manual` once that one's hold is over.
+    static func target(_ points: [Self], at minute: Double, manual: LightRule? = nil) -> LightRule? {
         guard let last = points.last else { return nil }
         let previous = points.last { Double($0.minute) <= minute } ?? last
         let next = points.first { Double($0.minute) > minute } ?? points[0]
@@ -37,10 +38,11 @@ struct ClockPoint: Codable {
         let remaining = 1440 - (minute - Double(next.minute) + 1440).truncatingRemainder(dividingBy: 1440)
         let duration = min(Double(next.ramp), elapsed + remaining)
         if remaining < duration {
-            let t = 1 - remaining / duration
+            let t = 1 - remaining / duration, before = elapsed + remaining - duration
+            let start = previous.hold == 0 || before <= Double(previous.hold) ? previous.value : manual ?? previous.value
             func blend(_ a: Double, _ b: Double) -> Double { a + (b - a) * t }
-            let c = previous.value.contrast.flatMap { a in next.value.contrast.map { blend(a, $0) } }
-            return LightRule(brightness: blend(previous.value.brightness, next.value.brightness), contrast: c)
+            let c = start.contrast.flatMap { a in next.value.contrast.map { blend(a, $0) } }
+            return LightRule(brightness: blend(start.brightness, next.value.brightness), contrast: c)
         }
         return previous.hold == 0 || elapsed < Double(previous.hold) ? previous.value : nil
     }
@@ -193,10 +195,10 @@ final class Automation: ObservableObject {
         connected = ids
     }
 
-    private func target() -> LightRule? {
+    private func target(_ manual: LightRule? = nil) -> LightRule? {
         switch settings.mode {
         case .manual, .sync: return nil
-        case .clock: return ClockPoint.target(settings.clock, at: Warmth.minutes())
+        case .clock: return ClockPoint.target(settings.clock, at: Warmth.minutes(), manual: manual)
         case .sensor:
             guard !samples.isEmpty else { return nil }
             return LightRule(brightness: settings.sensor(samples.reduce(0,+) / Double(samples.count)), contrast: settings.sensorContrast ? 0.2 : nil)
@@ -220,14 +222,15 @@ final class Automation: ObservableObject {
         }
         if let id = front?.bundleIdentifier { lastApp = id }
         let rule = lastApp.flatMap { settings.rules[$0] }
-        let adaptive = target()
         if settings.mode == .sensor && samples.isEmpty { return }
         guard !presetActive else { return }
         let reference = settings.mode == .sync ? source : nil
-        for d in screens() where !d.isBlackedOut && !d.isFaceLit && d.dim < 1 && !d.boosting {
+        for d in screens() where d.isLevelKnown && !d.isBlackedOut && !d.isFaceLit && d.dim < 1 && !d.boosting {
             if reference != nil, let deadline = manualUntil[d.id], deadline > ProcessInfo.processInfo.systemUptime { continue }
             let key = ObjectIdentifier(d)
-            var base = adaptive
+            var old = saved[key] ?? (d.level, d.contrast)
+            if old.1 == nil { old.1 = d.contrast }
+            var base = target(LightRule(brightness: old.0, contrast: old.1))
             if let ref = reference, ref !== d, !ref.isBlackedOut, !ref.isFaceLit {
                 // A preset may already have changed the source. Apply its offset only once.
                 let origin = saved[ObjectIdentifier(ref)] ?? (ref.level, ref.contrast)
@@ -237,8 +240,6 @@ final class Automation: ObservableObject {
                 mapped.brightness = curve.predict(mapped.brightness)
                 base = mapped
             }
-            var old = saved[key] ?? (d.level, d.contrast)
-            if old.1 == nil { old.1 = d.contrast }
             guard base != nil || rule != nil else {
                 if saved.removeValue(forKey: key) != nil { apply(old, to: d) }
                 continue

@@ -58,6 +58,13 @@ final class DDC {
         queue.async { [self] in flush() }
     }
 
+    /// Waits for writes still on their way, but not for long: a monitor may never answer.
+    func finish() {
+        let done = DispatchSemaphore(value: 0)
+        queue.async { done.signal() }
+        _ = done.wait(timeout: .now() + 1)
+    }
+
     private func flush() {
         while true {
             lock.lock()

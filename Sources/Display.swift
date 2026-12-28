@@ -23,6 +23,8 @@ final class Display {
     private(set) var isBlackedOut = false { didSet { Self.blackOutChanged() } }
 
     private var ddcBrightness = 0.5
+    /// A monitor takes a moment to say how bright it is. Until then `level` is a guess, and nothing to go back to later.
+    private(set) var isLevelKnown = true
     private var restoreLevel: Double?
     private var colour = ColourTable()
     private var dimRetry: Timer?
@@ -43,13 +45,19 @@ final class Display {
     var boosting: Bool { boost != nil }
     var canBoost: Bool { (screen?.maximumPotentialExtendedDynamicRangeColorComponentValue ?? 1) > 1 }
     private var beforeFace: (level: Double, contrast: Double?)?
+    /// The settings FaceLight and XDR Boost go back to when they end.
+    var withoutEffects: (level: Double, contrast: Double?) { beforeFace ?? (boosting ? beforeBoost : level, contrast) }
 
     init(id: CGDirectDisplayID, name: String, ddc: DDC?) {
         self.id = id
         self.name = name
         backlight = DisplayServicesCanChangeBrightness(id) ? .native : ddc.map { .ddc($0) } ?? .none
         if case .ddc(let d) = backlight {
-            d.read(.brightness) { [weak self] in if let v = $0 { self?.ddcBrightness = v } }
+            isLevelKnown = false
+            d.read(.brightness) { [weak self] in
+                if let v = $0 { self?.ddcBrightness = v }
+                self?.isLevelKnown = true
+            }
             d.read(.contrast) { [weak self] in self?.contrast = $0 }
             d.read(.volume) { [weak self] in self?.volume = $0 }
         }
@@ -246,6 +254,17 @@ final class Display {
             if target == nil && gain == 1 { baseline = nil }
             return true
         }
+
+        /// Whether a table read back from the display is the one this state describes.
+        func matches(_ live: Channels) -> Bool {
+            guard let b = baseline else { return false }
+            let t = tint ?? RGB(r: 1, g: 1, b: 1)
+            func same(_ old: [Float], _ current: [Float], _ scale: Float) -> Bool {
+                let expected = Self.channel(old, scale: scale, gain: gain, movie: movie)
+                return expected.count == current.count && zip(expected, current).allSatisfy { abs($0 - $1) < 0.003 }
+            }
+            return same(b.r, live.r, t.r) && same(b.g, live.g, t.g) && same(b.b, live.b, t.b)
+        }
     }
 
     private func renderColour() -> Bool {
@@ -301,14 +320,18 @@ final class Display {
     // Reuse the baseline only when the last write is still installed. A profile
     // change can replace the table independently on any one display.
     func refreshCalibration() {
+        guard !yieldingColour, colour.baseline != nil, let live = Self.gamma(id) else { return }
+        if !colour.matches(live) { colour = ColourTable(baseline: live) }
+    }
+
+    /// macOS can put the calibrated table back some seconds after waking, and so does any app that resets colour when it is
+    /// done, without telling anyone. Only that exact table is replaced, so another app's own colours are left alone.
+    func recoverColour() {
         guard !yieldingColour, let base = colour.baseline, let live = Self.gamma(id) else { return }
-        let t = colour.tint ?? RGB(r: 1, g: 1, b: 1)
-        func matches(_ old: [Float], _ current: [Float], _ scale: Float) -> Bool {
-            let expected = ColourTable.channel(old, scale: scale, gain: colour.gain, movie: colour.movie)
-            return expected.count == current.count && zip(expected, current).allSatisfy { abs($0 - $1) < 0.003 }
-        }
-        if !matches(base.r, live.r, t.r) || !matches(base.g, live.g, t.g) || !matches(base.b, live.b, t.b) {
-            colour = ColourTable(baseline: live)
+        let clean = ColourTable(baseline: base)
+        if clean.matches(live), !colour.matches(live) {
+            colour = clean
+            _ = renderColour()
         }
     }
 
@@ -446,11 +469,15 @@ final class Display {
         stopGlide()
         endBlackOut()
         endFaceLight()
+        if dim >= 1 { setHardware(0) }   // Dusk switched the light off, so it switches it back on
         dim = 0
         dimRetry?.invalidate()
         close(&shade)
         if !yieldingColour { Self.setTint(nil, on: [self]) }
     }
+
+    /// Before quitting: what `reset` sent to a monitor is still on its way.
+    func finishWriting() { if case .ddc(let d) = backlight { d.finish() } }
 
     private func close(_ w: inout NSWindow?) { w?.close(); w = nil }
 
