@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/icon.png" width="128" alt="Dusk app icon, a graphite sun on the horizon">
+  <img src="docs/icon.png" width="128" alt="Dusk app icon, a silver disc with a graphite crescent">
 </p>
 
 <h1 align="center">Dusk</h1>

@@ -1,6 +1,6 @@
 # Dusk icon
 
-The current icon is [Dusk.icon](Dusk.icon), with a graphite horizon on silver. The menu bar uses the system symbols `sun.horizon.fill` and `moon.fill`.
+[Umber](Dusk.icon) shows a graphite crescent over a silver disc. The menu bar uses the 18-point `UmberTemplate` and `UmberDimTemplate` images in [Resources](../Resources). The crescent becomes the brightest part when any display dims below minimum.
 
 ## Earlier icon study
 

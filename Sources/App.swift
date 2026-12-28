@@ -535,9 +535,10 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func updateIcon() {
         let dimming = displays.contains { $0.dim > 0 }
-        let name = dimming ? "moon.fill" : "sun.horizon.fill"
-        let label = dimming ? "Dusk, sub-zero dimming on" : "Dusk"
-        status.button?.image = NSImage(systemSymbolName: name, accessibilityDescription: label)
+        let icon = NSImage(named: dimming ? "UmberDimTemplate" : "UmberTemplate")
+        icon?.isTemplate = true
+        icon?.accessibilityDescription = dimming ? "Dusk, sub-zero dimming on" : "Dusk"
+        status.button?.image = icon
     }
 
     private func syncBrightnessKeys(announce: Bool = false) {
