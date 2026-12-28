@@ -133,6 +133,8 @@ let preset = try JSONDecoder().decode(DisplayPreset.self, from: Data(fixture.utf
 let copy = try JSONDecoder().decode(DisplayPreset.self, from: JSONEncoder().encode(preset))
 precondition(copy.kelvin == 2800 && copy.screens["a"]?.brightness == -0.5 && copy.screens["a"]?.volume == nil && copy.screens["b"]?.volume == 0.3)
 print("Passed composed dimming, Movie, Darkroom, adaptive learning, preset and sunrise checks")
+NSApplication.shared.setActivationPolicy(.prohibited)
+checkDisplays()
 
 if CommandLine.arguments.contains("--offscreen") {
     let warmth = Warmth()

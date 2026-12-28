@@ -31,8 +31,8 @@ struct DisplayPreset: Codable, Identifiable {
         let contrast: Double?
         let volume: Double?
         init(_ d: Display) {
-            brightness = max(Display.darkestLit, d.level)
-            contrast = d.contrast
+            brightness = max(Display.darkestLit, d.withoutEffects.level)
+            contrast = d.withoutEffects.contrast
             volume = d.volume
         }
 

@@ -33,7 +33,8 @@ struct Schedule: Codable {
     /// Daylight fades over the hour around sunrise and sunset. Bedtime fades in over an hour and out over the half hour before waking.
     func weights(_ t: Double) -> (sun: Double, late: Double) {
         let since = (t - bedtime + 60 + 2880).truncatingRemainder(dividingBy: 1440)
-        return (Self.ramp(t, sunrise - 30, sunrise + 30) * (1 - Self.ramp(t, sunset - 30, sunset + 30)), Self.ramp(since, 0, 60) * (1 - Self.ramp(since, 570, 600)))
+        let noon = (sunrise + sunset) / 2, near = noon + (t - noon).remainder(dividingBy: 1440)   // far north, the sun can set after midnight
+        return (Self.ramp(near, sunrise - 30, sunrise + 30) * (1 - Self.ramp(near, sunset - 30, sunset + 30)), Self.ramp(since, 0, 60) * (1 - Self.ramp(since, 570, 600)))
     }
 
     func phase(_ t: Double) -> Phase { let w = weights(t); return w.late > 0.5 ? .bedtime : w.sun > 0.5 ? .day : .evening }
@@ -257,9 +258,16 @@ final class Warmth: ObservableObject {
         for window in windows where window[kCGWindowOwnerPID as String] as? pid_t == pid && window[kCGWindowLayer as String] as? Int == 0 {
             guard let bounds = window[kCGWindowBounds as String] as? NSDictionary,
                   let rect = CGRect(dictionaryRepresentation: bounds) else { continue }
-            return NSScreen.screens.contains { CGDisplayBounds($0.displayID).equalTo(rect) }
+            return NSScreen.screens.contains { covers(rect, CGDisplayBounds($0.displayID), housing: $0.safeAreaInsets.top) }
         }
         return false
+    }
+
+    /// On a Mac with a camera housing, macOS starts a full-screen window below it. The menu bar is a little taller than the
+    /// housing, so a window that only fills the space under the menu bar starts lower still.
+    static func covers(_ window: CGRect, _ display: CGRect, housing: Double) -> Bool {
+        window.minX == display.minX && window.width == display.width && window.maxY == display.maxY
+            && (0..<housing + 0.5).contains(window.minY - display.minY)
     }
 
     private func activeException() -> String? {
@@ -292,6 +300,7 @@ final class Warmth: ObservableObject {
         if let end = movieEnd, end <= Date() { movieEnd = nil; effect = nil }
         scheduleTimers()
         guard !fluxIsOpen else { return standAside() }
+        displays().forEach { $0.recoverColour() }
         let s = schedule, now = Self.minutes()
         if held?.phase != s.phase(now) { held = nil }
         let reason = running && (skipFullscreen || !excluded.isEmpty) ? activeException() : nil

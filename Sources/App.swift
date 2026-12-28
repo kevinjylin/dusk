@@ -547,7 +547,12 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if announce, brightnessKeys.isRunning, !was { hud.show("Brightness keys ready", symbol: "checkmark.circle.fill", on: NSScreen.main) }
     }
 
-    func applicationWillTerminate(_ note: Notification) { presets.apply(nil); automation.stop(); displays.forEach { $0.reset() } }
+    func applicationWillTerminate(_ note: Notification) {
+        presets.apply(nil)
+        automation.stop()
+        displays.forEach { $0.reset() }
+        displays.forEach { $0.finishWriting() }
+    }
 
     /// Shortcuts act on whichever screen the pointer is on.
     private var target: Display? {
@@ -566,7 +571,12 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc private func reapply() { displays.forEach { $0.reapply() }; warmth.reapply() }
-    @objc private func woke() { displays.forEach { $0.wake() }; reapply(); warmth.update() }
+    @objc private func woke() {
+        displays.forEach { $0.wake() }
+        reapply()
+        warmth.update()
+        for delay in [1.0, 3, 8] { DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in self?.warmth.update() } }   // see recoverColour
+    }
 
     // MARK: Shortcuts (same combinations Lunar uses)
 
